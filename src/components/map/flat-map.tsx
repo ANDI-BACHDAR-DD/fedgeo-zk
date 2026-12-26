@@ -53,7 +53,7 @@ export function FlatMap({ lab, mode, node, onNode, trip, proof, spill, hostile, 
         }))}
         {mode === "lab" && <circle cx={W / 2} cy="24" r="14" fill="#818cf8" />}
       </svg>
-      <p className="text-right text-xs text-muted">Network © OpenStreetMap contributors</p>
+      <p className={cn("text-right text-xs text-muted", spill && "lg:translate-y-14")}>Network © OpenStreetMap contributors</p>
     </div>
   );
 }
