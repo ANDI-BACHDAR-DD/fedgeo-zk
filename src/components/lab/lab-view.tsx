@@ -14,7 +14,7 @@ import type { Method } from "@/lib/fed/aggregate";
 import type { Trip } from "@/lib/green/rules";
 import type { Lab } from "@/lib/lab-types";
 import { REGION_NAMES, SLUGS } from "@/lib/names";
-import type { Mode } from "../map/lab-map";
+import type { Mode } from "../map/types";
 import { AnimatedNumber } from "./animated-number";
 import { FlowsPanel } from "./flows-panel";
 import { LabPanel } from "./lab-panel";

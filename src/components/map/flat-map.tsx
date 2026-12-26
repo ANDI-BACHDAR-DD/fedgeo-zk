@@ -1,0 +1,47 @@
+"use client";
+
+import { cellToBoundary } from "h3-js";
+import { useMemo } from "react";
+import type { LngLat } from "@/lib/geo";
+import type { Trip } from "@/lib/green/rules";
+import type { Lab } from "@/lib/lab-types";
+import { ASIDE, type LabMapProps } from "./types";
+
+const [W, H] = [1000, 800];
+
+/** The same network without WebGL: some browsers and most remote desktops cannot draw the real map. */
+export function FlatMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps) {
+  const nodes = useMemo(() => lab.silos.flatMap((s) => s.nodes), [lab]);
+  const at = useMemo(() => projection(lab), [lab]);
+  const path = (line: readonly LngLat[]) => "M" + line.map((p) => at(p).map((v) => v.toFixed(1)).join(" ")).join("L");
+  const cell = (c: string) => cellToBoundary(c, true).map((p) => at([p[0]!, p[1]!]).map((v) => v.toFixed(1)).join(",")).join(" ");
+  const trips = mode === "trips";
+  const picked = mode === "flows" ? node : null;
+  const shown: Trip | null = trips ? trip : null;
+  return (
+    <div className="absolute inset-x-0 top-32 bottom-[50dvh] lg:inset-y-20 lg:right-4 lg:left-[26rem]">
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-[calc(100%-1rem)] w-full" role="group" aria-label={`Plan of ${lab.name} with the places of the three operators`}>
+        {trips && lab.corridor.map((c) => <polygon key={c} points={cell(c)} fill="#34d399" fillOpacity="0.1" stroke="#34d399" strokeOpacity="0.5" />)}
+        {shown?.cells.map((c) => <polygon key={c} points={cell(c)} fill="#818cf8" fillOpacity="0.25" stroke="#a5b4fc" />)}
+        {!trips && lab.crossings.map((c) => <path key={`${c.from}-${c.to}`} d={path([nodes[c.from]!.at, nodes[c.to]!.at])} stroke="#eef1f8" strokeOpacity="0.5" strokeDasharray="3 4" />)}
+        {lab.silos.map((s) => s.edges.map((e) => <path key={`${e.from}-${e.to}`} d={path(e.line)} fill="none" stroke={s.code === hostile ? "#fb7185" : s.color} strokeWidth="2.5" strokeLinejoin="round" strokeOpacity={trips ? 0.12 : picked === null || e.from === picked || e.to === picked ? 0.85 : 0.2} />))}
+        {shown?.legs.map((l, i) => <path key={i} d={path(l.line)} fill="none" stroke="#eef1f8" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />)}
+        {!trips && lab.silos.map((s, i) => s.nodes.map((n) => {
+          const [x, y] = at(n.at);
+          return <circle key={n.index} cx={x + ASIDE[i]![0]} cy={y + ASIDE[i]![1]} r={n.index === picked ? 11 : 8} fill={s.code === hostile ? "#fb7185" : s.color} stroke={n.index === picked ? "#fff" : "#05070c"} strokeWidth="2" className="cursor-pointer" onClick={() => onNode(n.index)}><title>{`${n.name}, ${s.name}`}</title></circle>;
+        }))}
+      </svg>
+      <p className="text-right text-xs text-muted">Network © OpenStreetMap contributors</p>
+    </div>
+  );
+}
+
+/** Fits all lines of a region into the drawing, with the same scale both ways. */
+function projection(lab: Lab): (p: LngLat) => [number, number] {
+  const all = lab.silos.flatMap((s) => s.edges.flatMap((e) => e.line));
+  const [lng, lat] = [all.map((p) => p[0]), all.map((p) => p[1])];
+  const [west, east, south, north] = [Math.min(...lng), Math.max(...lng), Math.min(...lat), Math.max(...lat)];
+  const squeeze = Math.cos((lab.center[1] * Math.PI) / 180);
+  const scale = Math.min((W - 60) / ((east - west) * squeeze), (H - 60) / (north - south));
+  return ([x, y]) => [W / 2 + (x - (west + east) / 2) * squeeze * scale, H / 2 - (y - (south + north) / 2) * scale];
+}

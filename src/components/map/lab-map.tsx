@@ -5,17 +5,13 @@ import { cellToBoundary } from "h3-js";
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibre } from "maplibre-gl";
 import * as maplibregl from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
-import type { Trip } from "@/lib/green/rules";
 import type { Lab } from "@/lib/lab-types";
 import { addNames, CALM, CITY_STYLE, WIDE } from "./city-style";
+import { FlatMap } from "./flat-map";
+import { ASIDE, type LabMapProps } from "./types";
 
 maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
-export type Mode = "lab" | "flows" | "trips";
-type Props = { lab: Lab; mode: Mode; node: number | null; onNode: (index: number) => void; trip: Trip | null; /** The operator that sends poison, and whether the defence shut it out. */ hostile: string | null };
-
-/** Operators that share a place are drawn side by side, a few pixels apart at every zoom. */
-const ASIDE: readonly [number, number][] = [[0, -7], [-7, 5], [7, 5]];
 const LANE = [0, -3, 3] as const;
 const EMPTY = { type: "FeatureCollection" as const, features: [] };
 const round = { "line-cap": "round", "line-join": "round" } as const;
@@ -56,7 +52,13 @@ function draw(map: MapLibre, lab: Lab) {
   });
 }
 
-export default function LabMap({ lab, mode, node, onNode, trip, hostile }: Props) {
+/** Loaded only in the browser, so it can ask at once. */
+export default function LabMap(props: LabMapProps) {
+  const [able] = useState(() => document.createElement("canvas").getContext("webgl2") !== null);
+  return able ? <CityMap {...props} /> : <FlatMap {...props} />;
+}
+
+function CityMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MapLibre | null>(null);
   const pick = useRef(onNode);
