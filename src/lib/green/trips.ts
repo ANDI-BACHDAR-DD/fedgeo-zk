@@ -3,6 +3,7 @@ import type { RegionCode } from "../city/types";
 import { chainage, pointAlong, shift, type LngLat } from "../geo";
 import { normals, random } from "../random";
 import { cellOf, corridorOf } from "./corridor";
+import type { Segment } from "../zk/prove";
 import { GRAMS, LOW_EMISSION, type Leg, type Mode, type Trip, type Fix } from "./rules";
 
 const SPEED: Record<Mode, number> = { WALK: 4.8, E_BIKE: 19, BIKE: 15, RAIL: 46, BUS: 20, CAR: 27, MOTORCYCLE: 26 };
@@ -56,6 +57,7 @@ function build(region: RegionCode, trip: TripDef, seed: number): Trip {
   const corridor = new Set(corridorOf(region));
   const fixes: Fix[] = [];
   const cells: string[] = [];
+  const stretches = new Map<string, Segment>();
   let [clock, greenMeters, grams, meters] = [0, 0, 0, 0];
   for (const { mode, line, meters: length } of legs) {
     const along = chainage(line);
@@ -65,13 +67,20 @@ function build(region: RegionCode, trip: TripDef, seed: number): Trip {
       fixes.push({ at: Math.round(clock + (m / step) * FIX_SECONDS), position: shift(exact, 5 * normal(), 5 * normal()), mode });
       const cell = cellOf(pointAlong(line, along, Math.min(length, m + step / 2)));
       if (cell !== cells.at(-1)) cells.push(cell);
-      if (LOW_EMISSION.has(mode) && corridor.has(cell)) greenMeters += Math.min(step, length - m);
+      const covered = Math.min(step, length - m);
+      const low = LOW_EMISSION.has(mode);
+      if (low && corridor.has(cell)) greenMeters += covered;
+      const key = `${cell} ${low}`;
+      const stretch = stretches.get(key) ?? { cell, emission: low ? "LOW" as const : "HIGH" as const, metres: 0, grams: 0 };
+      stretch.metres += covered;
+      if (low) stretch.grams += (covered / 1000) * (GRAMS[region].CAR - GRAMS[region][mode]);
+      stretches.set(key, stretch);
     }
     clock += (length / step) * FIX_SECONDS;
     meters += length;
     grams += (length / 1000) * (GRAMS[region].CAR - GRAMS[region][mode]);
   }
-  return { id: trip.id, region, from: trip.from, to: trip.to, leaves: trip.leaves, legs, fixes, meters, greenMeters, cells: [...new Set(cells)], savedKg: grams / 1000 };
+  return { id: trip.id, region, from: trip.from, to: trip.to, leaves: trip.leaves, legs, fixes, meters, greenMeters, cells: [...new Set(cells)], savedKg: grams / 1000, segments: [...stretches.values()].map((s) => ({ ...s, metres: Math.floor(s.metres), grams: Math.floor(s.grams) })) };
 }
 
 export const tripsOf = (region: RegionCode): Trip[] => TRIPS[region].map((t, i) => build(region, t, (region === "ZRH" ? 9000 : 9500) + i));

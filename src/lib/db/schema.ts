@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { boolean, doublePrecision, integer, jsonb, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { HistoryPoint } from "../benchmark/types";
 import type { Modality, RegionCode } from "../city/types";
@@ -38,4 +39,6 @@ export const zkMobilityProofs = fedgeo.table("zk_mobility_proofs", {
   claimedDistanceKm: doublePrecision("claimed_distance_km").notNull(), co2SavedKg: doublePrecision("co2_saved_kg").notNull(), h3HexCount: integer("h3_hex_count").notNull(),
   merkleRoot: text("merkle_root").notNull(), commitmentHash: text("commitment_hash").notNull(), payload: jsonb("proof_payload").$type<Record<string, unknown>>().notNull(),
   status: text("verification_status").$type<"VERIFIED" | "TAMPERED_REJECTED">().notNull(), sessionKey: text("session_key"), createdAt: at("created_at").notNull().defaultNow(),
+  /** The database reads it out of the proof. */
+  tripSerial: text("trip_serial").generatedAlwaysAs(sql`(proof_payload #>> '{record,serial}')`),
 });

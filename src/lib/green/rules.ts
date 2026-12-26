@@ -1,5 +1,6 @@
 import type { RegionCode } from "../city/types";
 import type { LngLat } from "../geo";
+import type { Segment } from "../zk/prove";
 
 export const MODES = ["WALK", "E_BIKE", "BIKE", "RAIL", "BUS", "CAR", "MOTORCYCLE"] as const;
 export type Mode = (typeof MODES)[number];
@@ -21,6 +22,6 @@ export const MIN_GREEN_M = 5000;
 export type Leg = { mode: Mode; line: LngLat[]; meters: number };
 export type Fix = { /** Seconds since the start. */ at: number; position: LngLat; mode: Mode };
 /** Everything a commuter's own phone knows. It is made in the browser and never stored on a server. */
-export type Trip = { id: string; region: RegionCode; from: string; to: string; leaves: string; legs: Leg[]; fixes: Fix[]; meters: number; /** By low-emission modes and inside the corridor. */ greenMeters: number; cells: string[]; savedKg: number };
+export type Trip = { id: string; region: RegionCode; from: string; to: string; leaves: string; legs: Leg[]; fixes: Fix[]; meters: number; /** By low-emission modes and inside the corridor. */ greenMeters: number; cells: string[]; savedKg: number; /** What goes into a proof: whole metres and grams by cell and class of modes. */ segments: Segment[] };
 
 export const greenEnough = (t: Pick<Trip, "greenMeters">) => t.greenMeters >= MIN_GREEN_M;

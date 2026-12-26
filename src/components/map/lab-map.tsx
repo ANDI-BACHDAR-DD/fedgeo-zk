@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Lab } from "@/lib/lab-types";
 import { addNames, CALM, CITY_STYLE, WIDE } from "./city-style";
 import { FlatMap } from "./flat-map";
+import { hexagonLayer } from "./hexagons";
 import { airLayers, attentionLayer, CRIMSON, FLIGHT_MS, RING_MS, stageOf, VIOLET, type Packet } from "./stage";
 import { ASIDE, type LabMapProps } from "./types";
 
@@ -36,8 +37,6 @@ function draw(map: MapLibre, lab: Lab) {
     map.addLayer({ id: `glow-${i}`, type: "line", source: `edges-${i}`, layout: round, paint: { "line-color": s.color, "line-width": 11, "line-blur": 11, "line-opacity": 0.28, "line-offset": LANE[i]! } });
     map.addLayer({ id: `edges-${i}`, type: "line", source: `edges-${i}`, layout: round, paint: { "line-color": s.color, "line-width": 2, "line-opacity": 0.75, "line-offset": LANE[i]! } });
   });
-  map.addSource("trip-cells", { type: "geojson", data: EMPTY });
-  map.addLayer({ id: "trip-cells", type: "fill", source: "trip-cells", paint: { "fill-color": "#818cf8", "fill-opacity": 0.22, "fill-outline-color": "#a5b4fc" } });
   map.addSource("trip", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "trip-glow", type: "line", source: "trip", layout: round, paint: { "line-color": "#a5b4fc", "line-width": 14, "line-blur": 12, "line-opacity": 0.5 } });
   map.addLayer({ id: "trip-line", type: "line", source: "trip", layout: round, paint: { "line-color": "#eef1f8", "line-width": 3 } });
@@ -60,7 +59,8 @@ export default function LabMap(props: LabMapProps) {
   return able ? <CityMap {...props} /> : <FlatMap {...props} />;
 }
 
-function CityMap({ lab, mode, node, onNode, trip, hostile, signals, running }: LabMapProps) {
+function CityMap({ lab, mode, node, onNode, trip, proof, hostile, signals, running }: LabMapProps) {
+  const { side, verdict } = proof;
   const box = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MapLibre | null>(null);
   const [air, setAir] = useState<MapboxOverlay | null>(null);
@@ -120,20 +120,23 @@ function CityMap({ lab, mode, node, onNode, trip, hostile, signals, running }: L
 
   useEffect(() => {
     if (!map) return;
-    const shown = mode === "trips" ? trip : null;
+    // The auditor never gets the route, so the map does not draw it either.
+    const shown = mode === "trips" && side === "wallet" ? trip : null;
     (map.getSource("trip") as GeoJSONSource).setData(shown ? { type: "FeatureCollection", features: shown.legs.map((l) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: l.line as [number, number][] } })) } : EMPTY);
-    (map.getSource("trip-cells") as GeoJSONSource).setData(shown ? cells(shown.cells) : EMPTY);
-    if (!shown) return;
+    if (mode !== "trips") return;
     const bounds = new maplibregl.LngLatBounds();
-    for (const f of shown.fixes) bounds.extend(f.position as [number, number]);
-    map.fitBounds(bounds, { padding: 30, maxZoom: 13.6, pitch: map.getPitch(), duration: window.matchMedia(CALM).matches ? 0 : 900 });
-  }, [map, mode, trip]);
+    for (const p of shown ? shown.fixes.map((f) => f.position) : lab.corridor.flatMap((c) => cellToBoundary(c, true))) bounds.extend(p as [number, number]);
+    // The auditor's panel takes the right edge.
+    const right = window.matchMedia(WIDE).matches ? (window.innerWidth >= 1280 ? 390 : 320) : 10;
+    map.fitBounds(bounds, { padding: { top: 30, bottom: 30, left: 10, right }, maxZoom: 13.4, pitch: map.getPitch(), duration: window.matchMedia(CALM).matches ? 0 : 900 });
+  }, [map, lab, mode, trip, side]);
 
   const stage = useMemo(() => stageOf(lab, window.matchMedia(WIDE).matches ? "wide" : "narrow"), [lab]);
   useEffect(() => {
     if (!air) return;
-    if (mode !== "lab") { air.setProps({ layers: mode === "flows" && node !== null ? [attentionLayer(lab, node)] : [] }); return; }
     const calm = window.matchMedia(CALM).matches;
+    if (mode === "trips") { air.setProps({ layers: [hexagonLayer(trip, lab.corridor, { side, verdict }, calm)] }); return; }
+    if (mode === "flows") { air.setProps({ layers: node === null ? [] : [attentionLayer(lab, node)] }); return; }
     const enemy = hostile === null ? null : lab.silos.findIndex((s) => s.code === hostile);
     let packets: Packet[] = [];
     let rings: { at: [number, number, number]; from: number; color: typeof VIOLET; meters: number }[] = [];
@@ -167,7 +170,7 @@ function CityMap({ lab, mode, node, onNode, trip, hostile, signals, running }: L
       wake();
     });
     return () => { leave(); cancelAnimationFrame(frame); };
-  }, [air, lab, stage, mode, node, hostile, signals, running]);
+  }, [air, lab, stage, mode, node, hostile, signals, running, trip, side, verdict]);
 
   // The map's own styles make its box "relative", so the size comes from the one around it.
   return <div className="lab-map absolute inset-0 isolate z-0"><div ref={box} className="size-full" role="region" aria-label={`Map of ${lab.name} with the places of the three operators`} /></div>;

@@ -7,6 +7,11 @@ import { federatedRuns, operatorSilos, profiles, regions, zkMobilityProofs } fro
 import { buildLab } from "@/lib/demo/dataset";
 import { ensureRegions, regionId } from "@/lib/demo/seed";
 import { corridorOf } from "@/lib/green/corridor";
+import { MIN_GREEN_M } from "@/lib/green/rules";
+import { tripsOf } from "@/lib/green/trips";
+import { prove } from "@/lib/zk/prove";
+import { tamper } from "@/lib/zk/tamper";
+import type { Proof } from "@/lib/zk/types";
 import { admin, CHECK, DENIED, failsWith, openLab, signUp } from "./support/fixtures";
 
 let anna: string, budi: string, demo: string;
@@ -54,7 +59,7 @@ describe("the seeder", () => {
 
 describe("row-level security", () => {
   it("gives nothing to someone who is not signed in", async () => {
-    for (const q of ["select public.fedgeo_lab('ZRH')", ...["profiles", "regions", "operator_silos", "federated_runs", "zk_mobility_proofs"].map((t) => `select * from fedgeo.${t}`)]) {
+    for (const q of ["select public.fedgeo_lab('ZRH')", "select public.fedgeo_proofs('ZRH')", "select public.fedgeo_proof(gen_random_uuid())", "select public.fedgeo_record_proof('{}', 'VERIFIED', '')", ...["profiles", "regions", "operator_silos", "federated_runs", "zk_mobility_proofs"].map((t) => `select * from fedgeo.${t}`)]) {
       expect(await failsWith(admin.begin(async (tx) => { await tx.unsafe("set local role anon"); await tx.unsafe(q); }))).toBe(DENIED);
     }
   });
@@ -95,6 +100,41 @@ describe("a proof", () => {
   });
   it("is accepted with commitments and hashes", async () => {
     expect(await failsWith(saveProof(anna, { version: 1, leaves: [hex(), hex()], latency: 3, distance: { commitment: hex() } }))).toBeUndefined();
+  });
+});
+
+describe("the audit log", () => {
+  const record = (a: Actor, p: Proof, status = "VERIFIED") => asUser(a, (tx) => tx.execute<{ e: { id: string; km: number; kg: number; status: string } }>(sql`select public.fedgeo_record_proof(${JSON.stringify(p)}::jsonb, ${status}, ${hex()}) as e`)).then((r) => r[0]!.e);
+  const logOf = (a: Actor) => asUser(a, (tx) => tx.execute<{ l: { id: string; status: string }[] }>(sql`select public.fedgeo_proofs('ZRH') as l`)).then((r) => r[0]!.l);
+  const make = (day: string) => prove({ region: "ZRH", trip: "ZRH-402", day, segments: tripsOf("ZRH")[0]!.segments }, corridorOf("ZRH"), MIN_GREEN_M);
+
+  it("takes a real proof, gives it back unchanged, and credits a trip once", async () => {
+    const eva = await signUp();
+    const [first, again] = [await make("2026-12-01"), await make("2026-12-01")];
+    const entry = await record(eva, first);
+    expect(entry).toMatchObject({ km: 5, kg: 0.75, status: "VERIFIED" });
+    expect((await asUser(eva, (tx) => tx.execute<{ p: Proof }>(sql`select public.fedgeo_proof(${entry.id}::uuid) as p`)))[0]!.p).toEqual(first);
+    expect(await failsWith(record(eva, again))).toBe("23505");
+    expect((await record(eva, tamper(again, "distance"), "TAMPERED_REJECTED")).status).toBe("TAMPERED_REJECTED");
+    await record(eva, await make("2026-12-02"));
+    expect((await logOf(eva)).map((e) => e.status)).toEqual(["VERIFIED", "TAMPERED_REJECTED", "VERIFIED"]);
+  });
+  it("shows nobody else's entries, and keeps visitors of the demo apart", async () => {
+    const [eva, p] = [await signUp(), await make("2026-12-03")];
+    const { id } = await record(eva, p);
+    expect((await asUser(budi, (tx) => tx.execute<{ p: Proof | null }>(sql`select public.fedgeo_proof(${id}::uuid) as p`)))[0]!.p).toBeNull();
+    await record(visit("p1"), p);
+    await record(visit("p2"), p);
+    expect(await logOf(visit("p1"))).toHaveLength(1);
+    expect(await logOf(visit("p3"))).toEqual([]);
+  });
+  it("is limited, and forgets what visitors of the demo did a day ago", async () => {
+    const p = await make("2026-12-04");
+    await record(visit("old"), p);
+    await admin`update fedgeo.zk_mobility_proofs set created_at = now() - interval '2 days' where session_key = 'old'`;
+    for (let i = 0; i < 40; i++) await record(visit("busy"), p, "TAMPERED_REJECTED");
+    expect(await failsWith(record(visit("busy"), p, "TAMPERED_REJECTED"))).toBe("54000");
+    expect(await logOf(visit("old"))).toEqual([]);
   });
 });
 

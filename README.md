@@ -7,11 +7,11 @@ Rail, bike and road operators of one city train a shared traffic forecast withou
 **Live:** https://fedgeo-zk.vercel.app. Press "Open the live demo", no sign-up needed. Then:
 - **Federated lab:** press "Run federated training". Your browser trains the shared model, each operator alone, and one model with all data, and the map shows every update fly to the server and back. Poison the road operator in the middle of it, watch the error climb, then switch to Multi-Krum and watch it recover. Before the first run, the panel shows stored benchmarks.
 - **Flows:** click any place on the map for its week, its neighbours, the other operators within a walk, and arcs for where the reference model looks.
-- **Green trips:** four invented commuters, the public green corridor in H3 hexagons, and who has earned a credit.
+- **Green proofs:** choose an invented commuter and press "Generate zero-knowledge proof". The auditor on the right learns that at least 5 km were green, and neither where nor how far. Change one bit and watch the proof fail. Höngg to Oerlikon was driven, so there is no proof to be had.
 
-**Status: phase 2 of 4.** In place: the interface, the database with its policies, the two-city dataset, the benchmarks, and training live in the browser on a 3D map. Next: the proofs of green trips (3), the spillover explorer, saved runs and exports (4). There is **no zero-knowledge proof in this version yet**.
+**Status: phase 3 of 4.** In place: the interface, the database with its policies, the two-city dataset, the benchmarks, training live in the browser on a 3D map, and zero-knowledge proofs of green trips with an audit log. Next: the spillover explorer, saved runs and exports (4).
 
-**How far to trust it.** No operator's data is in here. The flows, the commuters and the way trouble spreads are made up, so the results compare methods and say nothing about real operators. An independent project, not affiliated with ETH Zurich, SBB, PubliBike, KAI, TransJogja or UGM.
+**How far to trust it.** No operator's data is in here. The flows, the commuters and the way trouble spreads are made up, so the results compare methods and say nothing about real operators. The proofs follow published protocols, but **nobody has audited this code**, and records are signed with a public demo key. An independent project, not affiliated with ETH Zurich, SBB, PubliBike, KAI, TransJogja or UGM.
 
 ## Results
 
@@ -51,7 +51,11 @@ flowchart LR
   A[Privacy accountant<br/>sampled Gaussian, RDP] -->|noise for a given ε| R & M & S
   O[OpenStreetMap network] --> G[Operator graphs] --> R & M & S
   O --> C[Green corridor<br/>H3 resolution 8]
-  C --> T[Commuter's wallet] -.->|phase 3: proof without places| D[(PostgreSQL<br/>row-level security)]
+  AT[Attestor<br/>signs the record] --> T
+  C --> T[Commuter's wallet<br/>commitments, Merkle tree, proofs]
+  T -->|proof without places| V[Auditor<br/>six checks]
+  C --> V
+  V -->|checked again on the server| D[(PostgreSQL<br/>row-level security)]
   F --> D
 ```
 
@@ -89,6 +93,51 @@ All nine clients run on one machine here. Nothing is sent over a network, and th
 
 An operator counts as quarantined when Multi-Krum left out all three of its districts in most of the last five rounds. Where the browser has no WebGL, a flat drawing takes the place of the map.
 
+## Zero-knowledge proofs of green trips
+
+![A proof in which one bit was turned round. The first four checks pass, the range proof for the distance fails, and there is no credit.](docs/proof.webp)
+
+The code is in `src/lib/zk`. A commuter proves this sentence and nothing more: *an attested trip in this city, on this day, covered at least 5 km by low-emission modes inside the public green corridor, and saved at least so many grams of CO₂ against a car.*
+
+A Merkle tree of salted hashes alone would not do. To show that the distances add up, the prover would have to open them. So the tree holds commitments, and the sums are proven on those.
+
+**1. Commit.** A trip becomes one segment for each hexagon and class of modes, in whole metres $d_i$ and grams $w_i$. In the group ristretto255, with a second generator $H$ that comes out of a hash, each segment gets three commitments after [Pedersen (1991)](https://doi.org/10.1007/3-540-46766-1_9). $\tau$ is a hash of city, cell and emission class:
+
+$$T_i = \tau_i G + r_i H, \qquad D_i = d_i G + s_i H, \qquad W_i = w_i G + u_i H$$
+
+**2. Merkle–H3 commitment.** The record is filled up to 32 leaves with empty segments and shuffled. With a fresh 16-byte salt for every leaf, through Web Crypto:
+
+$$\ell_i = \mathrm{SHA256}(\mathtt{00} \,\|\, \mathrm{salt}_i \,\|\, T_i \,\|\, D_i \,\|\, W_i), \qquad n = \mathrm{SHA256}(\mathtt{01} \,\|\, n_{\text{left}} \,\|\, n_{\text{right}})$$
+
+An attestor signs the root, the day and a serial number with Ed25519.
+
+**3. Prove.** The wallet opens exactly 16 leaves $S$, green segments and empty ones, and proves without showing any value:
+- Each $T_i$ holds the tag of *some* corridor cell with a low-emission mode. This is a one-out-of-many proof after [Cramer, Damgård and Schoenmakers (1994)](https://doi.org/10.1007/3-540-48658-5_19): for every candidate $\tau_j$ a pair $(c_j, z_j)$ with $a_j = z_j H - c_j (T - \tau_j G)$ and $\sum_j c_j = \mathrm{Hash}(\ldots, a_1, \ldots, a_m)$.
+- $\sum_{i \in S} D_i - 5000\,G$ and $\sum_{i \in S} W_i - w_{\min} G$ hold numbers from 0 to $2^{16}-1$. Each is taken apart into commitments to 16 binary digits, and the same one-out-of-many proof shows that every digit is 0 or 1.
+
+All challenges come from one transcript (Fiat–Shamir) that starts with the claim, the city, the corridor, the signed record and all opened leaves. Change any of them and nothing fits any more.
+
+**4. Verify.** Six checks, in the browser and again on the server before an entry goes into the log: form, signature, Merkle paths, corridor, distance, saving.
+
+| | Zurich, 40 cells | Yogyakarta, 26 cells |
+|---|---|---|
+| Size | 72 kB | 53 kB |
+| Generate, in the browser | 0.2 s | 0.2 s |
+| Verify, in the browser | 0.3 to 0.5 s | 0.3 s |
+
+Measured on the machine this was built on. A proof has the same size for every trip in a city. Bulletproofs or a SNARK would be far smaller. This construction was chosen because it needs no trusted setup and fits into a few hundred lines that can be read.
+
+**What the auditor does learn:** the city, the day, that 5 km were reached, the step of the CO₂ saving (for example "at least 750 g"), and a serial number that is the same for the same trip.
+
+**Limits**
+- **Mathematics does not know where anybody was.** The proof shows that a signed record satisfies the claim. That the record is true is the attestor's word: a rail company that saw the ticket, or a sealed sensor. Here the wallet signs with a demo key that is public in the code, so anyone can make up a trip. A real attestor would also need a blind or private way to sign, because it sees what it signs.
+- Not audited, and JavaScript arithmetic does not take constant time. The curve comes from [noble-curves](https://github.com/paulmillr/noble-curves), the protocols on top of it are written here.
+- Soundness rests on discrete logarithms and does not survive a large quantum computer. That the commitments hide their values does not depend on it.
+- A trip is credited once in each account. A real registry would have to keep the serial numbers in one place for everyone.
+- PostgreSQL cannot check the proof itself. An entry in somebody's own log is only as good as checking it again, for which there is a button.
+
+`test/zk.test.ts` tries to cheat: one metre too few, a driven trip, the same segment twice, leaves from another trip, another city, another corridor, a raised claim, a swapped serial, and 60 single characters changed across the proof.
+
 ## The dataset
 
 - **Network:** 27 places per city on real streets and rails. Two places of one operator are linked along the shortest way it can use. Places of two operators are linked within 900 m.
@@ -108,7 +157,7 @@ The app reads through Supabase's Data API with the token of whoever is signed in
 | `profiles` | read and rename oneself |
 | `regions`, `operator_silos` | read, when signed in |
 | `federated_runs` | read the benchmarks, write and delete one's own |
-| `zk_mobility_proofs` | add and delete one's own, never change one |
+| `zk_mobility_proofs` | add and delete one's own, never change one. One credit for each trip, 40 entries at most |
 
 A check constraint refuses a proof that names a place: a key such as `lat`, or an H3 cell in the clear.
 

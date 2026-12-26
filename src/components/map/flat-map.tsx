@@ -3,26 +3,30 @@
 import { cellToBoundary } from "h3-js";
 import { useMemo } from "react";
 import type { LngLat } from "@/lib/geo";
-import type { Trip } from "@/lib/green/rules";
 import type { Lab } from "@/lib/lab-types";
+import { cn } from "@/lib/utils";
+import { columnsOf, toneOf } from "./hexagons";
 import { ASIDE, type LabMapProps } from "./types";
 
 const [W, H] = [1000, 800];
 
 /** The same network without WebGL: some browsers and most remote desktops cannot draw the real map. */
-export function FlatMap({ lab, mode, node, onNode, trip, hostile, running }: LabMapProps) {
+export function FlatMap({ lab, mode, node, onNode, trip, proof, hostile, running }: LabMapProps) {
   const nodes = useMemo(() => lab.silos.flatMap((s) => s.nodes), [lab]);
   const at = useMemo(() => projection(lab), [lab]);
   const path = (line: readonly LngLat[]) => "M" + line.map((p) => at(p).map((v) => v.toFixed(1)).join(" ")).join("L");
   const cell = (c: string) => cellToBoundary(c, true).map((p) => at([p[0]!, p[1]!]).map((v) => v.toFixed(1)).join(",")).join(" ");
   const trips = mode === "trips";
   const picked = mode === "flows" ? node : null;
-  const shown: Trip | null = trips ? trip : null;
+  const auditor = proof.side === "auditor";
+  const shown = trips && !auditor ? trip : null;
+  const rgb = (c: readonly number[]) => `rgb(${c.join(" ")})`;
+  const tone = trips && auditor ? rgb(toneOf(proof.verdict)) : "#34d399";
   return (
-    <div className="absolute inset-x-0 top-32 bottom-[50dvh] lg:inset-y-20 lg:right-4 lg:left-[26rem]">
+    <div className={cn("absolute inset-x-0 top-32 bottom-[calc(50dvh+1rem)] px-3 lg:px-0 lg:inset-y-20", trips ? "lg:right-[22rem] lg:left-[22rem] xl:right-[26rem] xl:left-[26rem]" : "lg:right-4 lg:left-[26rem]")}>
       <svg viewBox={`0 0 ${W} ${H}`} className="h-[calc(100%-1rem)] w-full" role="group" aria-label={`Plan of ${lab.name} with the places of the three operators`}>
-        {trips && lab.corridor.map((c) => <polygon key={c} points={cell(c)} fill="#34d399" fillOpacity="0.1" stroke="#34d399" strokeOpacity="0.5" />)}
-        {shown?.cells.map((c) => <polygon key={c} points={cell(c)} fill="#818cf8" fillOpacity="0.25" stroke="#a5b4fc" />)}
+        {trips && lab.corridor.map((c) => <polygon key={c} points={cell(c)} fill={tone} fillOpacity={auditor ? 0.3 : 0.1} stroke={tone} strokeOpacity={auditor ? 0.9 : 0.5} />)}
+        {shown && columnsOf(shown, lab.corridor).map((c) => <polygon key={c.cell} points={cell(c.cell)} fill={rgb(c.color)} fillOpacity={0.15 + Math.min(0.5, c.meters / 2500)} stroke={rgb(c.color)} />)}
         {!trips && lab.crossings.map((c) => <path key={`${c.from}-${c.to}`} d={path([nodes[c.from]!.at, nodes[c.to]!.at])} stroke="#eef1f8" strokeOpacity="0.5" strokeDasharray="3 4" />)}
         {lab.silos.map((s) => s.edges.map((e) => <path key={`${e.from}-${e.to}`} d={path(e.line)} fill="none" stroke={s.code === hostile ? "#fb7185" : s.color} strokeWidth="2.5" strokeLinejoin="round" strokeOpacity={trips ? 0.12 : picked === null || e.from === picked || e.to === picked ? 0.85 : 0.2} />))}
         {shown?.legs.map((l, i) => <path key={i} d={path(l.line)} fill="none" stroke="#eef1f8" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />)}
