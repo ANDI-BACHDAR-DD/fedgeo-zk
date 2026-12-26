@@ -7,7 +7,7 @@ import type { FromTrainer, ToTrainer } from "./trainer.worker";
 /** What the map animates, as it happens: a district has finished, or the server has combined a round. */
 export type Signal = { kind: "client"; client: number } | { kind: "round"; rejected: readonly number[]; attacked: boolean };
 export type Signals = { subscribe: (listener: (signal: Signal) => void) => () => void };
-export type Live = { settings: LiveSettings; status: "running" | "done" | "stopped" | "failed"; rounds: LiveRound[]; ms: number | null };
+export type Live = { settings: LiveSettings; status: "running" | "done" | "stopped" | "failed"; rounds: LiveRound[]; ms: number | null; /** The id under which it was kept, or from which it was opened again. */ saved?: string };
 
 /** One training at a time, in a worker, so that the page stays free. */
 export function useTraining() {
@@ -39,5 +39,8 @@ export function useTraining() {
   const steer = useCallback((to: Steering) => worker.current?.postMessage({ kind: "steer", to } satisfies ToTrainer), []);
   const stop = useCallback(() => { end(); setLive((l) => l && { ...l, status: "stopped" }); }, [end]);
   const clear = useCallback(() => setLive(null), []);
-  return { live, signals, start, steer, stop, clear };
+  /** Puts a finished training on the table, and marks the present one as kept. */
+  const show = useCallback((finished: Live) => { end(); setLive(finished); }, [end]);
+  const mark = useCallback((rounds: LiveRound[], id: string) => setLive((l) => (l?.rounds === rounds ? { ...l, saved: id } : l)), []);
+  return { live, signals, start, steer, stop, clear, show, mark };
 }

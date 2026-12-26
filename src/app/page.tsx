@@ -15,6 +15,7 @@ const STEPS = [
   ["Each operator keeps its records", "Rail, bikes and road sensors are three trust boundaries. Each trains the same small graph network on its own places and sends only what changed in the weights."],
   ["What is sent is blurred", "Every training moment is clipped and noise is added before anything leaves. The privacy budget comes from an accountant for sampled Gaussian noise, not from a slider with a number on it."],
   ["A liar is left out", "Multi-Krum keeps the updates that agree with each other. With f hostile clients it needs more than 2f + 2 in all, so each operator takes part as three districts. Three operators as three clients could not stand a single attacker."],
+  ["Trouble can be followed", "When trains fail, bikes nearby are taken and streets fill. The city stands as columns that rise and fall through a week no model has seen, next to what was forecast 15, 30 and 60 minutes before."],
   ["A trip counts without its route", "A commuter proves at least five green kilometres in the corridor, and the auditor learns neither the hexagons nor the distance. Commitments hide the numbers, and a zero-knowledge proof shows that they add up. What it cannot show is that the trip took place: for that, someone has to sign the record."],
 ] as const;
 
@@ -84,7 +85,7 @@ export default function Home() {
           <div>
             <h2 className="text-2xl">What this is not</h2>
             <p className="mt-4 max-w-md text-muted">No operator’s data is in here. Places, streets and rails are real, the flows and commuters are made up, with a known way in which trouble spreads. An independent project, not affiliated with ETH Zurich, SBB, PubliBike, KAI, TransJogja or UGM.</p>
-            <p className="mt-4 max-w-md text-muted">Third of four stages. The spillover explorer comes next. The proofs follow published protocols, but nobody has audited this code, and the key that signs the records is a public demo key.</p>
+            <p className="mt-4 max-w-md text-muted">The proofs follow published protocols, but nobody has audited this code, and the key that signs the records is a public demo key.</p>
             <p className="mt-4 max-w-md text-sm text-muted">Sources: <A href="https://arxiv.org/abs/1602.05629">McMahan et al. on FedAvg</A>, <A href="https://arxiv.org/abs/1812.06127">Li et al. on FedProx</A>, <A href="https://arxiv.org/abs/1703.02757">Blanchard et al. on Krum</A>, <A href="https://arxiv.org/abs/1908.10530">Mironov et al. on the privacy accountant</A>, <A href="https://doi.org/10.1007/3-540-48658-5_19">Cramer, Damgård and Schoenmakers on proofs of partial knowledge</A>. Network © <A href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</A>.</p>
           </div>
           <div>

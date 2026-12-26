@@ -5,12 +5,16 @@ import { cellToBoundary } from "h3-js";
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibre } from "maplibre-gl";
 import * as maplibregl from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
+import { Building2, Map as MapIcon, Minus, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
+import type { LngLat } from "@/lib/geo";
 import type { Lab } from "@/lib/lab-types";
 import { addNames, CALM, CITY_STYLE, WIDE } from "./city-style";
+import { captionOf, columnLayers, pillarsOf, type Pillar } from "./columns";
 import { FlatMap } from "./flat-map";
 import { hexagonLayer } from "./hexagons";
-import { airLayers, attentionLayer, CRIMSON, FLIGHT_MS, RING_MS, stageOf, VIOLET, type Packet } from "./stage";
+import { airLayers, CRIMSON, FLIGHT_MS, RING_MS, stageOf, VIOLET, type Packet } from "./stage";
 import { ASIDE, type LabMapProps } from "./types";
 
 maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
@@ -59,7 +63,8 @@ export default function LabMap(props: LabMapProps) {
   return able ? <CityMap {...props} /> : <FlatMap {...props} />;
 }
 
-function CityMap({ lab, mode, node, onNode, trip, proof, hostile, signals, running }: LabMapProps) {
+function CityMap({ lab, mode, node, onNode, trip, proof, spill, visit, hostile, signals, running }: LabMapProps) {
+  const [close, setClose] = useState(false);
   const { side, verdict } = proof;
   const box = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MapLibre | null>(null);
@@ -136,7 +141,7 @@ function CityMap({ lab, mode, node, onNode, trip, proof, hostile, signals, runni
     if (!air) return;
     const calm = window.matchMedia(CALM).matches;
     if (mode === "trips") { air.setProps({ layers: [hexagonLayer(trip, lab.corridor, { side, verdict }, calm)] }); return; }
-    if (mode === "flows") { air.setProps({ layers: node === null ? [] : [attentionLayer(lab, node)] }); return; }
+    if (mode === "flows") return;
     const enemy = hostile === null ? null : lab.silos.findIndex((s) => s.code === hostile);
     let packets: Packet[] = [];
     let rings: { at: [number, number, number]; from: number; color: typeof VIOLET; meters: number }[] = [];
@@ -172,6 +177,43 @@ function CityMap({ lab, mode, node, onNode, trip, proof, hostile, signals, runni
     return () => { leave(); cancelAnimationFrame(frame); };
   }, [air, lab, stage, mode, node, hostile, signals, running, trip, side, verdict]);
 
+  const pillars = useMemo(() => (spill ? pillarsOf(lab, { week: spill.week }, close) : null), [lab, spill?.week, close]); // eslint-disable-line react-hooks/exhaustive-deps -- the clock ticks, the places stay
+  useEffect(() => {
+    if (!air || mode !== "flows") return;
+    air.setProps({ layers: spill && pillars && node !== null ? columnLayers(lab, spill, pillars, node, { calm: window.matchMedia(CALM).matches, close }) : [],
+      getTooltip: ({ object }) => (spill && object && "peak" in object ? { text: captionOf(spill, object as Pillar), style: { background: "#0f1520", color: "#eef1f8", border: "1px solid rgb(255 255 255 / 0.12)", borderRadius: "10px", padding: "8px 12px", fontSize: "14px" } } : null) });
+  }, [air, lab, mode, node, spill, pillars, close]);
+  useEffect(() => {
+    if (!air) return;
+    // The columns hide the dots below them, so they can be pressed as well.
+    air.setProps({ onClick: ({ object, layer }) => { if (layer?.id.startsWith("columns-") && object && "peak" in object) pick.current((object as Pillar).index); }, getCursor: ({ isHovering }) => (isHovering ? "pointer" : "grab") });
+  }, [air]);
+
+  const fly = (to: { center: LngLat; zoom: number; pitch: number; bearing: number }) => map?.flyTo({ ...to, center: to.center as [number, number], duration: window.matchMedia(CALM).matches ? 0 : 1800, essential: true });
+  const home = () => { const wide = window.matchMedia(WIDE).matches; fly({ center: lab.center, zoom: lab.zoom - (wide ? 0 : 1), pitch: wide ? 58 : 50, bearing: 0 }); setClose(false); };
+  const near = (index: number) => { fly({ center: lab.silos.flatMap((s) => s.nodes)[index]!.at, zoom: 15.6, pitch: 64, bearing: -24 }); setClose(true); };
+  // Each view has a camera of its own. Green proofs fit the trip, which happens above.
+  useEffect(() => {
+    if (!map || mode === "trips") return;
+    const wide = window.matchMedia(WIDE).matches;
+    const still = window.matchMedia(CALM).matches;
+    const seen = visit && mode === "flows" ? lab.silos.flatMap((s) => s.nodes)[visit.node]! : null;
+    map.flyTo({ center: (seen?.at ?? lab.center) as [number, number], zoom: seen ? (wide ? 12.7 : 11.8) : lab.zoom - (wide ? 0 : 1), pitch: wide ? (mode === "flows" ? 62 : 56) : 50, bearing: seen ? -18 : 0, duration: still ? 0 : 1600, essential: true });
+    setClose(false); // eslint-disable-line react-hooks/set-state-in-effect -- the camera has just left the close-up
+  }, [map, lab, mode, visit]);
+  const tool = "grid size-10 place-items-center text-muted transition-colors hover:bg-white/8 hover:text-ink [&_svg]:size-4.5";
+
   // The map's own styles make its box "relative", so the size comes from the one around it.
-  return <div className="lab-map absolute inset-0 isolate z-0"><div ref={box} className="size-full" role="region" aria-label={`Map of ${lab.name} with the places of the three operators`} /></div>;
+  return (
+    <>
+      <div className="lab-map absolute inset-0 isolate z-0"><div ref={box} className="size-full" role="region" aria-label={`Map of ${lab.name} with the places of the three operators`} /></div>
+      {map && (
+        <div role="group" aria-label="Camera" className={cn("glass absolute top-34 left-3 flex flex-col overflow-hidden rounded-2xl lg:top-auto lg:bottom-4", mode === "trips" ? "lg:left-[21.5rem] xl:left-[25.5rem]" : "lg:left-[25.5rem]")}>
+          <button type="button" className={tool} aria-label={close ? "Back to the whole city" : "Close-up with buildings"} title={close ? "Whole city" : "Buildings in 3D"} onClick={() => (close ? home() : near(node ?? 0))}>{close ? <MapIcon aria-hidden /> : <Building2 aria-hidden />}</button>
+          <button type="button" className={cn(tool, "max-lg:hidden")} aria-label="Closer" onClick={() => map.zoomIn()}><Plus aria-hidden /></button>
+          <button type="button" className={cn(tool, "max-lg:hidden")} aria-label="Further away" onClick={() => map.zoomOut()}><Minus aria-hidden /></button>
+        </div>
+      )}
+    </>
+  );
 }

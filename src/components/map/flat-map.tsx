@@ -5,19 +5,23 @@ import { useMemo } from "react";
 import type { LngLat } from "@/lib/geo";
 import type { Lab } from "@/lib/lab-types";
 import { cn } from "@/lib/utils";
+import { linksOf, strongestOf } from "../lab/links";
+import { levelsOf, pillarsOf } from "./columns";
 import { columnsOf, toneOf } from "./hexagons";
 import { ASIDE, type LabMapProps } from "./types";
 
 const [W, H] = [1000, 800];
 
 /** The same network without WebGL: some browsers and most remote desktops cannot draw the real map. */
-export function FlatMap({ lab, mode, node, onNode, trip, proof, hostile, running }: LabMapProps) {
+export function FlatMap({ lab, mode, node, onNode, trip, proof, spill, hostile, running }: LabMapProps) {
   const nodes = useMemo(() => lab.silos.flatMap((s) => s.nodes), [lab]);
   const at = useMemo(() => projection(lab), [lab]);
   const path = (line: readonly LngLat[]) => "M" + line.map((p) => at(p).map((v) => v.toFixed(1)).join(" ")).join("L");
   const cell = (c: string) => cellToBoundary(c, true).map((p) => at([p[0]!, p[1]!]).map((v) => v.toFixed(1)).join(",")).join(" ");
   const trips = mode === "trips";
   const picked = mode === "flows" ? node : null;
+  const pillars = useMemo(() => (spill ? pillarsOf(lab, { week: spill.week }) : null), [lab, spill?.week]); // eslint-disable-line react-hooks/exhaustive-deps -- the clock ticks, the places stay
+  const strongest = useMemo(() => strongestOf(lab), [lab]);
   const auditor = proof.side === "auditor";
   const shown = trips && !auditor ? trip : null;
   const rgb = (c: readonly number[]) => `rgb(${c.join(" ")})`;
@@ -30,8 +34,15 @@ export function FlatMap({ lab, mode, node, onNode, trip, proof, hostile, running
         {!trips && lab.crossings.map((c) => <path key={`${c.from}-${c.to}`} d={path([nodes[c.from]!.at, nodes[c.to]!.at])} stroke="#eef1f8" strokeOpacity="0.5" strokeDasharray="3 4" />)}
         {lab.silos.map((s) => s.edges.map((e) => <path key={`${e.from}-${e.to}`} d={path(e.line)} fill="none" stroke={s.code === hostile ? "#fb7185" : s.color} strokeWidth="2.5" strokeLinejoin="round" strokeOpacity={trips ? 0.12 : picked === null || e.from === picked || e.to === picked ? 0.85 : 0.2} />))}
         {shown?.legs.map((l, i) => <path key={i} d={path(l.line)} fill="none" stroke="#eef1f8" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />)}
+        {spill && picked !== null && linksOf(lab, picked, spill.direction).filter((l) => l.meters > 0).map((l) => <path key={l.other} d={path([nodes[picked]!.at, nodes[l.other]!.at])} stroke="#eef1f8" strokeLinecap="round" strokeWidth={2 + (12 * Math.abs(l.effect[spill.horizon])) / strongest} />)}
         {!trips && lab.silos.map((s, i) => s.nodes.map((n) => {
           const [x, y] = at(n.at);
+          if (spill && pillars) {
+            // Area for number: the filled disc is what was counted, the ring what is usual.
+            const level = levelsOf(spill, pillars[n.index]!);
+            const r = (v: number) => 17 * Math.sqrt(v);
+            return <g key={n.index} transform={`translate(${x + 1.6 * ASIDE[i]![0]} ${y + 1.6 * ASIDE[i]![1]})`} className="cursor-pointer" onClick={() => onNode(n.index)}><title>{`${n.name}, ${s.name}`}</title><circle r="12" fill="transparent" /><circle r={r(level.now)} fill={s.color} fillOpacity="0.8" /><circle r={r(level.usual)} fill="none" stroke={n.index === picked ? "#fff" : s.color} strokeWidth={n.index === picked ? 3 : 1.5} /></g>;
+          }
           return <circle key={n.index} cx={x + ASIDE[i]![0]} cy={y + ASIDE[i]![1]} r={n.index === picked ? 11 : 8} fill={s.code === hostile ? "#fb7185" : s.color} stroke={n.index === picked ? "#fff" : "#05070c"} strokeWidth="2" className="cursor-pointer" onClick={() => onNode(n.index)}><title>{`${n.name}, ${s.name}`}</title></circle>;
         }))}
         {running && mode === "lab" && lab.silos.flatMap((s) => [0, 1, 2].map((d) => {

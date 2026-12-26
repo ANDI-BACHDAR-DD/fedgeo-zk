@@ -6,10 +6,11 @@ Rail, bike and road operators of one city train a shared traffic forecast withou
 
 **Live:** https://fedgeo-zk.vercel.app. Press "Open the live demo", no sign-up needed. Then:
 - **Federated lab:** press "Run federated training". Your browser trains the shared model, each operator alone, and one model with all data, and the map shows every update fly to the server and back. Poison the road operator in the middle of it, watch the error climb, then switch to Multi-Krum and watch it recover. Before the first run, the panel shows stored benchmarks.
-- **Flows:** click any place on the map for its week, its neighbours, the other operators within a walk, and arcs for where the reference model looks.
+- **Spillover:** the city as 3D columns. Solid is what was counted in a quarter of an hour, the glass around it what is usual. Choose one of the five incidents of the test week and watch it spread, with the forecast made 15, 30 or 60 minutes before. The button with the houses flies down between the buildings.
+- **Results** (in the lab): what has to be sent, what privacy costs, the trainings you saved, and LaTeX tables or a whole document to download.
 - **Green proofs:** choose an invented commuter and press "Generate zero-knowledge proof". The auditor on the right learns that at least 5 km were green, and neither where nor how far. Change one bit and watch the proof fail. Höngg to Oerlikon was driven, so there is no proof to be had.
 
-**Status: phase 3 of 4.** In place: the interface, the database with its policies, the two-city dataset, the benchmarks, training live in the browser on a 3D map, and zero-knowledge proofs of green trips with an audit log. Next: the spillover explorer, saved runs and exports (4).
+**Status: complete.** All four phases are in place: the interface with its database and dataset, training live in the browser, zero-knowledge proofs of green trips, and the spillover explorer with saved trainings and exports.
 
 **How far to trust it.** No operator's data is in here. The flows, the commuters and the way trouble spreads are made up, so the results compare methods and say nothing about real operators. The proofs follow published protocols, but **nobody has audited this code**, and records are signed with a public demo key. An independent project, not affiliated with ETH Zurich, SBB, PubliBike, KAI, TransJogja or UGM.
 
@@ -93,6 +94,12 @@ All nine clients run on one machine here. Nothing is sent over a network, and th
 
 An operator counts as quarantined when Multi-Krum left out all three of its districts in most of the last five rounds. Where the browser has no WebGL, a flat drawing takes the place of the map.
 
+## Saved trainings and the LaTeX export
+
+A finished training can be kept with every round: the method, whether the poison was on, who was left out, and the budget spent. The server works out its name, its final errors and the quarantine from the rounds. It does not train again, so a saved run is a note of what a browser reported and never a benchmark.
+
+"Download .tex" writes a two-page document with the method in formulas and up to five tables: errors, your own trainings, traffic, privacy, and the strongest links. "Copy tables" gives the tables alone, for `booktabs`. Names are escaped, and both cities compile with pdfLaTeX without a warning about width.
+
 ## Zero-knowledge proofs of green trips
 
 ![A proof in which one bit was turned round. The first four checks pass, the range proof for the distance fails, and there is no credit.](docs/proof.webp)
@@ -146,7 +153,15 @@ Measured on the machine this was built on. A proof has the same size for every t
 - **Green corridor:** H3 cells of resolution 8 along rails, bike corridors and some streets.
 - **CO₂ per person and kilometre:** car 164 g (Germany 2024, TREMOD, Umweltbundesamt), Swiss train 7.1 g (mobitool 2.1), bus 40 g (Umweltbundesamt Austria), e-bike 24 g. Assumed: trains in Yogyakarta 45 g, motorcycles 95 g.
 
-The central model looks at all neighbours about equally, so its attention says little, and the arcs on the map should be read that way. What a neighbour's trouble does to a forecast is stored beside it. The signs are right, a failing train raises the forecast for bikes, but the size is smaller than what was planted.
+## The spillover explorer
+
+![Zürich HB at 18:45, after trains failed at 17:00: the solid column stands far below its glass, and arcs lead to the places whose forecasts it moves.](docs/spillover.webp)
+
+`src/lib/spillover.ts` runs five stored reference models (`reference-weights.json`) over the test week in a web worker, in under a second, and averages them. A test checks that these weights give the errors and effects of the benchmarks. Averaged over the places, the forecast misses the count by about 30% less than the usual week does at 15 minutes ahead, 23% at 30 and 13% at 60, in both cities.
+
+The five incidents are the gravest ones by day next to another operator: three failed trains, one crash and one crowd at the docks. An effect is the change of a forecast, in standard deviations of its place, when a neighbour ran one standard deviation below usual for half an hour.
+
+The central model looks at all neighbours about equally, so its attention says little. That is why the arcs on the map show the effect, with the share of attention beside it in the panel. The signs are right, a failing train raises the forecast for bikes, but the size is smaller than what was planted.
 
 ## Database and access
 
@@ -156,7 +171,7 @@ The app reads through Supabase's Data API with the token of whoever is signed in
 |---|---|
 | `profiles` | read and rename oneself |
 | `regions`, `operator_silos` | read, when signed in |
-| `federated_runs` | read the benchmarks, write and delete one's own |
+| `federated_runs` | read the benchmarks, write, rename and delete one's own, 40 at most |
 | `zk_mobility_proofs` | add and delete one's own, never change one. One credit for each trip, 40 entries at most |
 
 A check constraint refuses a proof that names a place: a key such as `lat`, or an H3 cell in the clear.
@@ -174,6 +189,7 @@ For your own Supabase project, run `supabase/migrations` in order, then `npm run
 npm test             # needs PostgreSQL, see TEST_DATABASE_URL in .github/workflows/ci.yml
 npm run typecheck && npm run lint
 npm run benchmarks   # trains every model again, about eight minutes
+npm run weights      # stores the reference models for the spillover explorer, half a minute
 npm run seed:file    # writes public/seed.json after a change of the data
 ```
 

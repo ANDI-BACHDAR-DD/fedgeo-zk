@@ -10,6 +10,7 @@ import { corridorOf } from "@/lib/green/corridor";
 import { MIN_GREEN_M } from "@/lib/green/rules";
 import { tripsOf } from "@/lib/green/trips";
 import { prove } from "@/lib/zk/prove";
+import type { SavedRun } from "@/lib/runs";
 import { tamper } from "@/lib/zk/tamper";
 import type { Proof } from "@/lib/zk/types";
 import { admin, CHECK, DENIED, failsWith, openLab, signUp } from "./support/fixtures";
@@ -59,7 +60,7 @@ describe("the seeder", () => {
 
 describe("row-level security", () => {
   it("gives nothing to someone who is not signed in", async () => {
-    for (const q of ["select public.fedgeo_lab('ZRH')", "select public.fedgeo_proofs('ZRH')", "select public.fedgeo_proof(gen_random_uuid())", "select public.fedgeo_record_proof('{}', 'VERIFIED', '')", ...["profiles", "regions", "operator_silos", "federated_runs", "zk_mobility_proofs"].map((t) => `select * from fedgeo.${t}`)]) {
+    for (const q of ["select public.fedgeo_lab('ZRH')", "select public.fedgeo_proofs('ZRH')", "select public.fedgeo_proof(gen_random_uuid())", "select public.fedgeo_record_proof('{}', 'VERIFIED', '')", "select public.fedgeo_runs('ZRH')", "select public.fedgeo_save_run('ZRH', '{}')", "select public.fedgeo_delete_run(gen_random_uuid())", ...["profiles", "regions", "operator_silos", "federated_runs", "zk_mobility_proofs"].map((t) => `select * from fedgeo.${t}`)]) {
       expect(await failsWith(admin.begin(async (tx) => { await tx.unsafe("set local role anon"); await tx.unsafe(q); }))).toBe(DENIED);
     }
   });
@@ -135,6 +136,39 @@ describe("the audit log", () => {
     for (let i = 0; i < 40; i++) await record(visit("busy"), p, "TAMPERED_REJECTED");
     expect(await failsWith(record(visit("busy"), p, "TAMPERED_REJECTED"))).toBe("54000");
     expect(await logOf(visit("old"))).toEqual([]);
+  });
+});
+
+describe("saved trainings", () => {
+  const point = (round: number) => ({ round, localRmse: 0.9, oracleRmse: 0.8, method: "MEDIAN", attacked: false, rejected: [], spent: round, medianRmse: 0.85 });
+  const run = { name: "Median", method: "MEDIAN", rounds: 5, epsilon: 4, attacked: false, quarantined: null, rmse: 0.85, localRmse: 0.9, oracleRmse: 0.8, bandwidthSavedPct: 98.7, history: [0, 1, 2, 3, 4, 5].map(point), seed: 6 };
+  const save = (a: Actor, change = {}) => asUser(a, (tx) => tx.execute<{ r: SavedRun }>(sql`select public.fedgeo_save_run('ZRH', ${JSON.stringify({ ...run, ...change })}::jsonb) as r`)).then((r) => r[0]!.r);
+  const list = (a: Actor) => asUser(a, (tx) => tx.execute<{ l: SavedRun[] }>(sql`select public.fedgeo_runs('ZRH') as l`)).then((r) => r[0]!.l);
+  const drop = (a: Actor, id: string) => asUser(a, (tx) => tx.execute<{ d: boolean }>(sql`select public.fedgeo_delete_run(${id}::uuid) as d`)).then((r) => r[0]!.d);
+
+  it("come back as they were saved, to their owner alone, who can delete them", async () => {
+    const eva = await signUp();
+    const { id } = await save(eva);
+    expect((await list(eva))[0]).toMatchObject(run);
+    expect(await list(budi)).toEqual([]);
+    expect(await drop(budi, id)).toBe(false);
+    expect(await list(eva)).toHaveLength(1);
+    expect(await drop(eva, id)).toBe(true);
+    expect(await list(eva)).toEqual([]);
+  });
+  it("cannot be benchmarks, nor delete one", async () => {
+    const eva = await signUp();
+    await save(eva, { is_benchmark: true, isBenchmark: true });
+    expect((await openLab(eva, "ZRH"))!.runs).toHaveLength(6);
+    expect(await drop(eva, (await openLab(eva, "ZRH"))!.runs[0]!.id)).toBe(false);
+  });
+  it("are limited to 40, and those of the demo to a day", async () => {
+    await save(visit("yesterday"));
+    await admin`update fedgeo.federated_runs set created_at = now() - interval '2 days' where session_key = 'yesterday'`;
+    for (let i = 0; i < 40; i++) await save(visit("keen"));
+    expect(await failsWith(save(visit("keen")))).toBe("54000");
+    expect(await list(visit("yesterday"))).toEqual([]);
+    expect(await failsWith(save(visit("another")))).toBeUndefined();
   });
 });
 

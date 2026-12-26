@@ -8,7 +8,10 @@ export const BINS = 96;
 export const STEPS = DAYS * BINS;
 export const isWeekend = (step: number) => Math.floor(step / BINS) % 7 >= 5;
 
-export type Flows = { steps: number; nodes: number; /** Passages per 15 minutes, step after step, all nodes of a step together. */ counts: Float64Array; /** What a normal day would have had. */ usual: Float64Array };
+/** Trouble that begins at a place of its own accord: a failed train, a crash, a crowd at the docks. What it does to other places is not listed here. */
+export type Incident = { node: number; /** First step and how many steps it lasts. */ from: number; steps: number; /** Push on the logarithm of the count in every step. */ size: number };
+
+export type Flows = { steps: number; nodes: number; /** Passages per 15 minutes, step after step, all nodes of a step together. */ counts: Float64Array; /** What a normal day would have had. */ usual: Float64Array; incidents: Incident[] };
 
 const bell = (hour: number, at: number, width: number) => Math.exp(-0.5 * ((hour - at) / width) ** 2);
 /** The shape of a day by what a place is used for. Assumptions, in the pattern of commuter cities. */
@@ -79,6 +82,7 @@ export function flowsOf(code: RegionCode): Flows {
   const counts = new Float64Array(STEPS * n);
   const trouble = new Float64Array(n);
   const left = new Int32Array(n);
+  const incidents: Incident[] = [];
   let rain = 0;
   let rainLeft = 0;
   for (let t = 0; t < STEPS; t++) {
@@ -94,6 +98,7 @@ export function flowsOf(code: RegionCode): Flows {
         if (awake && uniform() < (k === "RAIL" ? 1 / 100 : 1 / 120)) {
           trouble[i] = k === "RAIL" ? -0.2 - 0.25 * uniform() : k === "ROAD_SENSOR" ? -0.12 - 0.15 * uniform() : 0.12 + 0.18 * uniform();
           left[i] = 2 + Math.floor(uniform() * 5);
+          incidents.push({ node: i, from: t, steps: left[i]! + 1, size: trouble[i]! });
         }
       }
       let z = NOISE[k] * normal() + trouble[i]! + rain * (k === "MICROMOBILITY" ? -0.16 : k === "ROAD_SENSOR" ? 0.04 : 0.02);
@@ -107,7 +112,7 @@ export function flowsOf(code: RegionCode): Flows {
       counts[at] = poisson(usual[at]! * Math.exp(state[at]!), uniform, normal);
     }
   }
-  const flows = { steps: STEPS, nodes: n, counts, usual };
+  const flows = { steps: STEPS, nodes: n, counts, usual, incidents };
   cache.set(code, flows);
   return flows;
 }

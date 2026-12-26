@@ -15,6 +15,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "benchmarks": "node --import tsx scripts/build-benchmarks.ts",
+    "weights": "node --import tsx scripts/build-weights.ts",
     "seed": "node --import tsx scripts/seed.ts",
     "seed:file": "node --import tsx scripts/seed.ts --file"
   },

@@ -1,4 +1,4 @@
-import { ArcLayer, ColumnLayer, PathLayer, ScatterplotLayer } from "@deck.gl/layers";
+import { ColumnLayer, PathLayer, ScatterplotLayer } from "@deck.gl/layers";
 import type { Layer } from "@deck.gl/core";
 import { shift, type LngLat } from "@/lib/geo";
 import type { RegionCode } from "@/lib/city/types";
@@ -73,15 +73,4 @@ export function airLayers({ stage, now, packets, rings, hostile, running }: Scen
     new ColumnLayer({ id: "air-server", data: [server], diskResolution: 6, radius: 330, extruded: true, getPosition: (p: Point) => p, getElevation: 240, getFillColor: VIOLET, material: { ambient: 0.75, diffuse: 0.5, shininess: 40, specularColor: [200, 205, 255] } }),
     new ScatterplotLayer({ id: "air-packets", data: dots, getPosition: (d) => d.position, getFillColor: (d) => d.color, getRadius: (d) => d.radius * size, radiusUnits: "pixels", billboard: true }),
   ];
-}
-
-/** What the reference model looks at when it forecasts one place: an arc from each neighbour, as wide as its share of attention. */
-export function attentionLayer(lab: Lab, node: number): Layer {
-  const nodes = lab.silos.flatMap((s, silo) => s.nodes.map((n) => ({ at: n.at, silo })));
-  const arcs = [...lab.silos.flatMap((s) => s.edges), ...lab.crossings.filter((c) => c.meters > 0)].flatMap((e) =>
-    e.to === node ? [{ from: e.from, share: e.forward.attention[0] }] : e.from === node ? [{ from: e.to, share: e.back.attention[0] }] : []);
-  return new ArcLayer<(typeof arcs)[number]>({
-    id: "attention", data: arcs, getSourcePosition: (a) => nodes[a.from]!.at as [number, number], getTargetPosition: () => nodes[node]!.at as [number, number],
-    getSourceColor: (a) => SILO[nodes[a.from]!.silo]!, getTargetColor: [238, 241, 248], getWidth: (a) => 1 + 9 * a.share, getHeight: 0.55, widthUnits: "pixels", updateTriggers: { getTargetPosition: node },
-  });
 }

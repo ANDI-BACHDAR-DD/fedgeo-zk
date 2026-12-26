@@ -1,6 +1,6 @@
 "use client";
 
-import { Play, ShieldCheck, Skull, Square } from "lucide-react";
+import { BookmarkCheck, BookmarkPlus, LoaderCircle, Play, ShieldCheck, Skull, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Segments } from "@/components/ui/segments";
 import { Slider } from "@/components/ui/slider";
@@ -19,9 +19,9 @@ const EXPLAINED: Record<LiveMethod, string> = {
   MEDIAN: "The server takes the middle value of every single weight. It bends under three hostile districts of nine, only more slowly.",
 };
 
-type Props = { lab: Lab; choice: Choice; result: Result; live: Live | null; onChange: (change: Partial<Choice>) => void; onRun: () => void; onStop: () => void };
+type Props = { lab: Lab; choice: Choice; result: Result; live: Live | null; onChange: (change: Partial<Choice>) => void; onRun: () => void; onStop: () => void; onSave: () => void; saving: boolean; problem: string | null };
 
-export function LabPanel({ lab, choice, result, live, onChange, onRun, onStop }: Props) {
+export function LabPanel({ lab, choice, result, live, onChange, onRun, onStop, onSave, saving, problem }: Props) {
   const { reference: ref } = lab;
   const { running } = result;
   const steered = live?.rounds.some((r) => r.method !== live.settings.method || r.attacked !== live.settings.attacked);
@@ -50,9 +50,11 @@ export function LabPanel({ lab, choice, result, live, onChange, onRun, onStop }:
         <p className="mt-1.5 mb-3 text-sm" aria-live="polite">{live?.status === "failed" ? "The training broke off. Run it again." : verdictOf(result, choice)}</p>
         <ConvergenceChart curve={result.curve} rounds={choice.rounds} name={METHOD_NAMES[choice.method]} marks={result.marks} />
         <p className="mt-3 text-sm text-muted">
-          {result.source === "stored" ? `Stored benchmark, the mean of ${ref.seeds} trainings.` : live ? `${running ? "Training" : "Trained"} in this browser, seed ${live.settings.seed}${live.ms ? `, in ${(live.ms / 1000).toFixed(0)} seconds` : ""}.` : null}
+          {result.source === "stored" ? `Stored benchmark, the mean of ${ref.seeds} trainings.` : live ? `${running ? "Training" : live.saved && live.ms === null ? "One of your saved trainings, made" : "Trained"} in ${live.saved && live.ms === null ? "a" : "this"} browser, seed ${live.settings.seed}${live.ms ? `, in ${(live.ms / 1000).toFixed(0)} seconds` : ""}.` : null}
           {twin && ` Five stored trainings with these settings ended at ${twin.rmse > 2 ? twin.rmse.toFixed(0) : twin.rmse.toFixed(3)} on average.`}
         </p>
+        {live?.status === "done" && <Button variant="outline" size="sm" className="mt-3 w-full" disabled={saving || live.saved !== undefined || !Number.isFinite(result.rmse)} onClick={onSave}>{saving ? <LoaderCircle className="animate-spin" aria-hidden /> : live.saved ? <BookmarkCheck aria-hidden /> : <BookmarkPlus aria-hidden />}{live.saved ? "Saved with your trainings" : "Save this training"}</Button>}
+        {problem && <p role="alert" className="mt-2 text-sm text-alert-text">{problem}</p>}
       </div>
       <div>
         <h2 className="text-base">Operators</h2>

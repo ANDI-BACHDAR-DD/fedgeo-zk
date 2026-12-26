@@ -179,6 +179,18 @@ export function squaredErrors(w: Float64Array, data: Dataset, graph: Graph, node
   return { sum, count: steps.length * nodes.length };
 }
 
+/** Forecasts of every node for the given moments, in its standard deviations: [moment][node][horizon], flat. */
+export function predict(w: Float64Array, data: Dataset, graph: Graph, steps: readonly number[]): Float64Array {
+  const tape = new Tape(data.nodes);
+  const out = new Float64Array(steps.length * data.nodes * H);
+  steps.forEach((t, s) => {
+    for (let i = 0; i < data.nodes; i++) encode(w, data, tape, t, i);
+    for (let i = 0; i < data.nodes; i++) for (let q = 0; q < H; q++) out[(s * data.nodes + i) * H + q] = forecast(w, data, tape, graph[i]!, t, i, q);
+    release(tape);
+  });
+  return out;
+}
+
 /** Mean attention of each node on its neighbours, by horizon: [node][neighbour][horizon]. */
 export function meanAttention(w: Float64Array, data: Dataset, graph: Graph, steps: readonly number[]): number[][][] {
   const tape = new Tape(data.nodes);
