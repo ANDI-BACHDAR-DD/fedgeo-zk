@@ -47,9 +47,9 @@ export function FlatMap({ lab, mode, node, onNode, trip, proof, hostile, running
   );
 }
 
-/** Fits all lines of a region into the drawing, with the same scale both ways. */
+/** Fits all lines and hexagons of a region into the drawing, with the same scale both ways. */
 function projection(lab: Lab): (p: LngLat) => [number, number] {
-  const all = lab.silos.flatMap((s) => s.edges.flatMap((e) => e.line));
+  const all = [...lab.silos.flatMap((s) => s.edges.flatMap((e) => e.line)), ...lab.corridor.flatMap((c) => cellToBoundary(c, true) as [number, number][])];
   const [lng, lat] = [all.map((p) => p[0]), all.map((p) => p[1])];
   const [west, east, south, north] = [Math.min(...lng), Math.max(...lng), Math.min(...lat), Math.max(...lat)];
   const squeeze = Math.cos((lab.center[1] * Math.PI) / 180);
