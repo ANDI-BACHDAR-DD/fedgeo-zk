@@ -19,6 +19,9 @@
     "seed:file": "node --import tsx scripts/seed.ts --file"
   },
   "dependencies": {
+    "@deck.gl/core": "~9.4.3",
+    "@deck.gl/layers": "~9.4.3",
+    "@deck.gl/mapbox": "~9.4.3",
     "@fontsource-variable/jetbrains-mono": "^6.0.0",
     "@fontsource-variable/plus-jakarta-sans": "^6.0.0",
     "@supabase/ssr": "^0.12.7",

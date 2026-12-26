@@ -10,7 +10,7 @@ import { ASIDE, type LabMapProps } from "./types";
 const [W, H] = [1000, 800];
 
 /** The same network without WebGL: some browsers and most remote desktops cannot draw the real map. */
-export function FlatMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps) {
+export function FlatMap({ lab, mode, node, onNode, trip, hostile, running }: LabMapProps) {
   const nodes = useMemo(() => lab.silos.flatMap((s) => s.nodes), [lab]);
   const at = useMemo(() => projection(lab), [lab]);
   const path = (line: readonly LngLat[]) => "M" + line.map((p) => at(p).map((v) => v.toFixed(1)).join(" ")).join("L");
@@ -30,6 +30,13 @@ export function FlatMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps)
           const [x, y] = at(n.at);
           return <circle key={n.index} cx={x + ASIDE[i]![0]} cy={y + ASIDE[i]![1]} r={n.index === picked ? 11 : 8} fill={s.code === hostile ? "#fb7185" : s.color} stroke={n.index === picked ? "#fff" : "#05070c"} strokeWidth="2" className="cursor-pointer" onClick={() => onNode(n.index)}><title>{`${n.name}, ${s.name}`}</title></circle>;
         }))}
+        {running && mode === "lab" && lab.silos.flatMap((s) => [0, 1, 2].map((d) => {
+          const [x, y] = at(s.nodes[d * 3]!.at);
+          const way = `M${x.toFixed(0)} ${y.toFixed(0)}Q${((x + W / 2) / 2).toFixed(0)} 40 ${W / 2} 24`;
+          const color = s.code === hostile ? "#fb7185" : s.color;
+          return <g key={`${s.code}-${d}`}><path d={way} fill="none" stroke={color} strokeOpacity="0.35" strokeDasharray="2 6" /><circle r="6" fill={color} className="packet" style={{ offsetPath: `path("${way}")`, animationDuration: "1.2s", animationDelay: `${d * 0.12}s`, opacity: 0 }} /></g>;
+        }))}
+        {mode === "lab" && <circle cx={W / 2} cy="24" r="14" fill="#818cf8" />}
       </svg>
       <p className="text-right text-xs text-muted">Network © OpenStreetMap contributors</p>
     </div>

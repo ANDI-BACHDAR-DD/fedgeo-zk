@@ -1,6 +1,6 @@
 import type { RegionCode } from "../city/types";
 import { normals, random } from "../random";
-import { average, multiKrum, type Method } from "./aggregate";
+import { average, coordinateMedian, multiKrum, squaredDistance, type LiveMethod } from "./aggregate";
 import { datasetOf, type Dataset } from "./data";
 import { gradient, HORIZONS, initialWeights, PARAMETERS, squaredErrors, Tape, type Graph } from "./model";
 import { clip, sigmaFor } from "./privacy";
@@ -19,8 +19,20 @@ export const HOSTILE = 3;
 /** A hostile operator sends the opposite of what it learned, blown up, with noise on top. */
 export const ATTACK = 4;
 
-export type Settings = { region: RegionCode; method: Method; rounds: number; /** Null switches differential privacy off. */ epsilon: number | null; /** The operator that turns hostile. */ attacker: number | null; seed: number };
-export type Round = { round: number; rmse: number; /** Clients that Multi-Krum left out. */ rejected: number[] };
+export type Settings = {
+  region: RegionCode; rounds: number; /** Null switches differential privacy off. */ epsilon: number | null; seed: number;
+  /** These two are read anew in every round, so they can be changed while a training runs. */
+  method: LiveMethod; /** The operator that turns hostile. */ attacker: number | null;
+};
+export type Round = {
+  round: number; rmse: number;
+  /** Clients that Multi-Krum left out. */
+  rejected: number[];
+  /** Krum scores by client. Empty for the other methods. */
+  scores: number[];
+  /** How far each client moved the weights: the length of its update. */
+  lengths: number[];
+};
 
 const inside = (graph: Graph): Graph => graph.map((near) => near.filter((x) => !x.crossing));
 
@@ -54,33 +66,41 @@ class Learner {
 
 const rmse = (parts: readonly { sum: readonly number[]; count: number }[]) => Math.sqrt(parts.reduce((s, p) => s + p.sum.reduce((a, b) => a + b, 0), 0) / parts.reduce((s, p) => s + p.count * HORIZONS.length, 0));
 
+/** The noise that keeps a training of so many rounds within its budget. */
+export const noiseFor = (region: RegionCode, epsilon: number | null, rounds: number) => (epsilon === null ? 0 : sigmaFor(epsilon, sampleRate(region), rounds * LOCAL_STEPS));
+export const sampleRate = (region: RegionCode) => BATCH / datasetOf(region).train.length;
+
 /** Trains one global model across the nine clients. Yields after each round, so that a page can draw in between. */
-export function* federated({ region, method, rounds, epsilon, attacker, seed }: Settings): Generator<Round, Float64Array> {
+export function* federated(settings: Settings, onClient: (client: number) => void = () => {}): Generator<Round, Float64Array> {
+  const { region, rounds, epsilon, seed } = settings;
   const data = datasetOf(region);
   const graph = inside(data.graph);
   const tape = new Tape(data.nodes);
-  const sigma = epsilon === null ? 0 : sigmaFor(epsilon, BATCH / data.train.length, rounds * LOCAL_STEPS);
+  const sigma = noiseFor(region, epsilon, rounds);
   const everyone = Array.from({ length: data.nodes }, (_, i) => i);
   const learners = data.clients.map((c) => { const u = random(seed * 1000 + c.client + 1); return { ...c, learner: new Learner(data, graph, c.nodes, tape, u, normals(u)) }; });
   const noise = normals(random(seed * 1000 + 77));
   const w = initialWeights(normals(random(seed)));
+  const still = new Float64Array(PARAMETERS);
   const score = () => rmse([squaredErrors(w, data, graph, everyone, data.test, tape)]);
-  yield { round: 0, rmse: score(), rejected: [] };
+  yield { round: 0, rmse: score(), rejected: [], scores: [], lengths: [] };
   for (let round = 1; round <= rounds; round++) {
-    const updates = learners.map(({ learner, silo }) => {
+    const { method, attacker } = settings;
+    const updates = learners.map(({ client, learner, silo }) => {
       learner.run(w, LOCAL_STEPS, sigma, method === "FED_PROX" ? PROX : 0);
+      onClient(client);
       return silo === attacker ? learner.w.map((x, k) => -ATTACK * (x - w[k]!) + 0.05 * noise()) : learner.w.map((x, k) => x - w[k]!);
     });
     const krum = method === "MULTI_KRUM" ? multiKrum(updates, HOSTILE) : null;
-    const update = krum?.update ?? average(updates);
+    const update = krum?.update ?? (method === "MEDIAN" ? coordinateMedian(updates) : average(updates));
     for (let k = 0; k < PARAMETERS; k++) w[k]! += update[k]!;
-    yield { round, rmse: score(), rejected: krum?.rejected ?? [] };
+    yield { round, rmse: score(), rejected: krum?.rejected ?? [], scores: krum?.scores ?? [], lengths: updates.map((u) => Math.sqrt(squaredDistance(u, still))) };
   }
   return w;
 }
 
 /** The two ends of the scale, both without privacy noise: every operator alone, and one place that has all the data and all links. */
-export function reference(region: RegionCode, kind: "LOCAL" | "CENTRAL", rounds: number, seed: number): { rmse: number[]; weights: Float64Array[] } {
+export function* referenceRun(region: RegionCode, kind: "LOCAL" | "CENTRAL", rounds: number, seed: number): Generator<number, Float64Array[]> {
   const data = datasetOf(region);
   const tape = new Tape(data.nodes);
   const graph = kind === "LOCAL" ? inside(data.graph) : data.graph;
@@ -88,10 +108,21 @@ export function reference(region: RegionCode, kind: "LOCAL" | "CENTRAL", rounds:
   const groups = kind === "LOCAL" ? [0, 1, 2].map((silo) => data.clients.filter((c) => c.silo === silo).flatMap((c) => c.nodes)) : [data.clients.flatMap((c) => c.nodes)];
   const learners = groups.map((nodes, i) => { const u = random(seed * 1000 + 500 + i); return { nodes, w: start.slice(), learner: new Learner(data, graph, nodes, tape, u, normals(u)) }; });
   const score = () => rmse(learners.map((l) => squaredErrors(l.w, data, graph, l.nodes, data.test, tape)));
-  const history = [score()];
+  yield score();
   for (let round = 1; round <= rounds; round++) {
     for (const l of learners) { l.learner.run(l.w, LOCAL_STEPS, 0, 0); l.w.set(l.learner.w); }
-    history.push(score());
+    yield score();
   }
-  return { rmse: history, weights: learners.map((l) => l.w) };
+  return learners.map((l) => l.w);
+}
+
+/** The whole run at once. */
+export function reference(region: RegionCode, kind: "LOCAL" | "CENTRAL", rounds: number, seed: number): { rmse: number[]; weights: Float64Array[] } {
+  const run = referenceRun(region, kind, rounds, seed);
+  const history: number[] = [];
+  for (;;) {
+    const next = run.next();
+    if (next.done) return { rmse: history, weights: next.value };
+    history.push(next.value);
+  }
 }

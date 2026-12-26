@@ -41,7 +41,7 @@ export function FlowsPanel({ lab, node, onNode }: { lab: Lab; node: number; onNo
             <ComposedChart data={week} margin={{ top: 6, right: 4, bottom: 0, left: 0 }}>
               <CartesianGrid stroke="rgb(255 255 255 / 0.07)" vertical={false} />
               <XAxis dataKey="hour" type="number" domain={[0, 168]} ticks={[12, 36, 60, 84, 108, 132, 156]} tickFormatter={(h: number) => DAYS[Math.floor(h / 24)]!} interval={0} tick={{ fill: "#9aa6bd", fontSize: 12 }} tickLine={false} axisLine={{ stroke: "rgb(255 255 255 / 0.16)" }} />
-              <YAxis tick={{ fill: "#9aa6bd", fontSize: 12 }} tickFormatter={(v: number) => (v >= 1000 ? `${v / 1000}k` : String(v))} tickLine={false} axisLine={false} width={34} tickCount={4} />
+              <YAxis tick={{ fill: "#9aa6bd", fontSize: 12 }} tickFormatter={(v: number) => (v >= 1000 ? `${v / 1000}k` : String(v))} tickLine={false} axisLine={false} width={42} tickCount={4} />
               <Tooltip cursor={{ stroke: "rgb(255 255 255 / 0.3)" }} content={({ active, payload }) => {
                 const p = payload?.[0]?.payload as (typeof week)[number] | undefined;
                 return active && p ? <div className="glass-solid rounded-lg px-3 py-2 text-sm"><p className="text-muted">{DAYS[Math.floor(p.hour / 24)]}, {p.hour % 24}:00</p><p><span className="num">{formatNumber(p.count)}</span> counted</p><p><span className="num">{formatNumber(p.usual)}</span> usual</p></div> : null;
@@ -56,6 +56,7 @@ export function FlowsPanel({ lab, node, onNode }: { lab: Lab; node: number; onNo
       {list("Next to it, same operator", inside, "No other place of this operator is near.")}
       {list("Within a walk, other operators", across, "No other operator has a place nearby.")}
       <p className="text-sm text-muted">When trains fail, people take bikes from the docks nearby 15 minutes later, and the streets fill after 30. Links between operators are dashed on the map: neither side can see the other’s end.</p>
+      <p className="text-sm text-muted">The arcs show how a reference model with all the data spreads its attention over the neighbours of this place. The shares are nearly even, so read them as what it looks at, not as proof of a cause.</p>
     </div>
   );
 }

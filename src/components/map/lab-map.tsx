@@ -4,10 +4,12 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { cellToBoundary } from "h3-js";
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibre } from "maplibre-gl";
 import * as maplibregl from "maplibre-gl";
-import { useEffect, useRef, useState } from "react";
+import { MapboxOverlay } from "@deck.gl/mapbox";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Lab } from "@/lib/lab-types";
 import { addNames, CALM, CITY_STYLE, WIDE } from "./city-style";
 import { FlatMap } from "./flat-map";
+import { airLayers, attentionLayer, CRIMSON, FLIGHT_MS, RING_MS, stageOf, VIOLET, type Packet } from "./stage";
 import { ASIDE, type LabMapProps } from "./types";
 
 maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
@@ -58,15 +60,16 @@ export default function LabMap(props: LabMapProps) {
   return able ? <CityMap {...props} /> : <FlatMap {...props} />;
 }
 
-function CityMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps) {
+function CityMap({ lab, mode, node, onNode, trip, hostile, signals, running }: LabMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MapLibre | null>(null);
+  const [air, setAir] = useState<MapboxOverlay | null>(null);
   const pick = useRef(onNode);
   useEffect(() => { pick.current = onNode; });
 
   useEffect(() => {
     const wide = window.matchMedia(WIDE).matches;
-    const made = new maplibregl.Map({ container: box.current!, style: CITY_STYLE, center: lab.center as [number, number], zoom: lab.zoom - (wide ? 0 : 1), pitch: wide ? 42 : 25, bearing: 0, maxPitch: 75, minZoom: 9, maxZoom: 18, canvasContextAttributes: { antialias: true }, attributionControl: false });
+    const made = new maplibregl.Map({ container: box.current!, style: CITY_STYLE, center: lab.center as [number, number], zoom: lab.zoom - (wide ? 0 : 1), pitch: wide ? 56 : 48, bearing: 0, maxPitch: 75, minZoom: 9, maxZoom: 18, canvasContextAttributes: { antialias: true }, attributionControl: false });
     made.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Network © OpenStreetMap contributors" }), wide ? "bottom-right" : "top-right");
     made.setPadding(paddingOf(wide));
     // Missing tiles are no reason to fill the console: what matters does not depend on them.
@@ -79,6 +82,10 @@ function CityMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps) {
         made.on("mouseenter", id, () => { made.getCanvas().style.cursor = "pointer"; });
         made.on("mouseleave", id, () => { made.getCanvas().style.cursor = ""; });
       }
+      // In a canvas of its own above the map: what flies is never hidden by a house.
+      const overlay = new MapboxOverlay({ interleaved: false, layers: [], parameters: { depthCompare: "always", depthWriteEnabled: false } });
+      made.addControl(overlay);
+      setAir(overlay);
       setMap(made);
     });
     made.on("click", ({ point: { x, y } }) => {
@@ -87,7 +94,7 @@ function CityMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps) {
       const hit = made.queryRenderedFeatures([[x - 8, y - 8], [x + 8, y + 8]], { layers })[0];
       if (hit) pick.current(hit.properties.index as number);
     });
-    return () => { setMap(null); made.remove(); };
+    return () => { setMap(null); setAir(null); made.remove(); };
   }, [lab]);
 
   useEffect(() => {
@@ -121,6 +128,46 @@ function CityMap({ lab, mode, node, onNode, trip, hostile }: LabMapProps) {
     for (const f of shown.fixes) bounds.extend(f.position as [number, number]);
     map.fitBounds(bounds, { padding: 30, maxZoom: 13.6, pitch: map.getPitch(), duration: window.matchMedia(CALM).matches ? 0 : 900 });
   }, [map, mode, trip]);
+
+  const stage = useMemo(() => stageOf(lab, window.matchMedia(WIDE).matches ? "wide" : "narrow"), [lab]);
+  useEffect(() => {
+    if (!air) return;
+    if (mode !== "lab") { air.setProps({ layers: mode === "flows" && node !== null ? [attentionLayer(lab, node)] : [] }); return; }
+    const calm = window.matchMedia(CALM).matches;
+    const enemy = hostile === null ? null : lab.silos.findIndex((s) => s.code === hostile);
+    let packets: Packet[] = [];
+    let rings: { at: [number, number, number]; from: number; color: typeof VIOLET; meters: number }[] = [];
+    let frame = 0;
+    let landing = 0;
+    const draw = (now: number) => {
+      packets = packets.filter((p) => now - p.from < FLIGHT_MS);
+      rings = rings.filter((r) => now - r.from < RING_MS);
+      air.setProps({ layers: airLayers({ stage, now, packets, rings, hostile: enemy, running }) });
+      // It rests while nothing flies.
+      frame = packets.length || rings.length ? requestAnimationFrame(draw) : 0;
+    };
+    const wake = () => { if (!frame) frame = requestAnimationFrame(draw); };
+    wake();
+    const leave = signals.subscribe((signal) => {
+      if (calm) return;
+      const now = performance.now();
+      if (signal.kind === "client") {
+        const isHostile = Math.floor(signal.client / 3) === enemy;
+        const [lng, lat] = stage.doors[signal.client]!;
+        packets.push({ client: signal.client, way: "up", from: now, hostile: isHostile });
+        rings.push({ at: [lng, lat, 0], from: now, color: isHostile ? CRIMSON : VIOLET, meters: 420 });
+        landing = now + FLIGHT_MS;
+      } else {
+        // The answer leaves when the last update has arrived.
+        const from = Math.max(now, landing);
+        rings.push({ at: stage.server, from, color: signal.rejected.length ? CRIMSON : VIOLET, meters: 1100 });
+        for (let client = 0; client < 9; client++) packets.push({ client, way: "down", from, hostile: false });
+        for (const client of signal.rejected) packets.push({ client, way: "refused", from, hostile: true });
+      }
+      wake();
+    });
+    return () => { leave(); cancelAnimationFrame(frame); };
+  }, [air, lab, stage, mode, node, hostile, signals, running]);
 
   // The map's own styles make its box "relative", so the size comes from the one around it.
   return <div className="lab-map absolute inset-0 isolate z-0"><div ref={box} className="size-full" role="region" aria-label={`Map of ${lab.name} with the places of the three operators`} /></div>;

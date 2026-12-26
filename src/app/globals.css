@@ -67,6 +67,12 @@
   .packet { display: none; }
 }
 
+.slider { appearance: none; height: 26px; background: transparent; cursor: pointer; }
+.slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--tone) var(--filled), rgb(255 255 255 / 0.14) var(--filled)); }
+.slider::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--tone) var(--filled), rgb(255 255 255 / 0.14) var(--filled)); }
+.slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--color-ink); border: 4px solid #0b111b; box-shadow: 0 0 0 1.5px var(--tone); }
+.slider::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--color-ink); border: 4px solid #0b111b; box-shadow: 0 0 0 1.5px var(--tone); }
+
 /* The map's own sheet loads later, so these need a longer selector. On a phone the credits sit under the bar, clear of the panel. */
 .lab-map .maplibregl-ctrl-attrib.maplibregl-compact { background: rgb(13 18 29 / 0.9); color: var(--color-muted); }
 .lab-map .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button { background-color: rgb(255 255 255 / 0.55); }
