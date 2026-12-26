@@ -1,0 +1,5 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the operators of JOG > have four weeks of counts with quiet nights, and the same ones every time 1`] = `1832913`;
+
+exports[`the operators of ZRH > have four weeks of counts with quiet nights, and the same ones every time 1`] = `2980364`;

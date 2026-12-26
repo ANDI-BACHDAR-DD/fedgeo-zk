@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --color-obsidian: #05070c;
+  --color-raised: #0d121d;
+  --color-ink: #eef1f8;
+  --color-muted: #9aa6bd;
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-edge: rgb(255 255 255 / 0.26);
+
+  /* One meaning each. Violet is what the operators make together, and what can be pressed. */
+  --color-global: #818cf8;
+  --color-rail: #22d3ee;
+  --color-micro: #34d399;
+  --color-road: #fbbf24;
+  --color-alert: #fb7185;
+  --color-alert-text: #fda4af;
+}
+
+@layer base {
+  * { border-color: var(--color-line); }
+  html { color-scheme: dark; background: var(--color-obsidian); }
+  body { color: var(--color-ink); font-family: var(--font-sans); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { text-wrap: balance; line-height: 1.1; letter-spacing: -0.025em; font-weight: 600; }
+  p { text-wrap: pretty; }
+  button:not(:disabled), summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-global); outline-offset: 2px; }
+  ::selection { background: var(--color-global); color: var(--color-obsidian); }
+}
+
+/* Panels float over the map. The layers of light at the top edge make them read as glass, not as boxes. */
+@utility glass {
+  background: linear-gradient(180deg, rgb(17 22 38 / 0.74), rgb(9 13 22 / 0.8));
+  border: 1px solid rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 24px 60px rgb(0 0 0 / 0.75);
+  backdrop-filter: blur(32px) saturate(150%);
+}
+@utility glass-solid {
+  background: #0f1520;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.9);
+}
+
+/* A number that was measured or simulated. */
+@utility num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+@utility quiet-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+}
+
+/* Weights on their way from an operator to the shared model. */
+@keyframes send { from { offset-distance: 0%; opacity: 0; } 12%, 80% { opacity: 1; } to { offset-distance: 100%; opacity: 0; } }
+.packet { animation: send 3.6s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  .packet { display: none; }
+}
+
+/* The map's own sheet loads later, so these need a longer selector. On a phone the credits sit under the bar, clear of the panel. */
+.lab-map .maplibregl-ctrl-attrib.maplibregl-compact { background: rgb(13 18 29 / 0.9); color: var(--color-muted); }
+.lab-map .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button { background-color: rgb(255 255 255 / 0.55); }
+.lab-map .maplibregl-ctrl-attrib a { color: var(--color-ink); }
+.lab-map .maplibregl-ctrl-top-right { top: 7.5rem; }
