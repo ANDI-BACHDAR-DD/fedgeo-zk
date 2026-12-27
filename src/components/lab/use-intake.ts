@@ -15,7 +15,7 @@ export const carry = (region: RegionCode, files: File[]) => { carried = { region
 
 export type Stage = "empty" | "opening" | "columns" | "elsewhere" | "reading" | "ready";
 const TICK_MS = 700;
-const START: View = { resolution: 8, least: 5 };
+const START: View = { resolution: 8, least: 5, keep: false };
 
 /** One import at a time. The records live in a worker of this page and go nowhere else. */
 export function useIntake(region: RegionCode) {
@@ -24,6 +24,8 @@ export function useIntake(region: RegionCode) {
   const [facts, setFacts] = useState<Facts | null>(null);
   const [density, setDensity] = useState<Density | null>(null);
   const [view, setView] = useState<View>(START);
+  /** While a view with other settings is counted. */
+  const [busy, setBusy] = useState(false);
   const [share, setShare] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   const [example, setExample] = useState<File[] | null>(null);
@@ -51,7 +53,7 @@ export function useIntake(region: RegionCode) {
         }
         if (data.kind === "progress") return setShare(data.share);
         if (data.kind === "ready") { setFacts(data.facts); setDensity(data.density); setHour(null); return setStage("ready"); }
-        if (data.kind === "density") return setDensity(data.density);
+        if (data.kind === "density") { setBusy(false); setFacts(data.facts); return setDensity(data.density); }
         if (data.kind === "counts") return waiting.current.counts?.(data.counts);
         if (data.kind === "csv") return waiting.current.csv?.(data.text);
         setProblem(data.message);
@@ -64,7 +66,7 @@ export function useIntake(region: RegionCode) {
   useEffect(() => () => { worker.current?.terminate(); worker.current = null; }, []);
 
   const begin = useCallback((message: ToIntake) => {
-    setProblem(null); setFacts(null); setDensity(null); setHour(null); setPlaying(false); setExample(null); setStage("opening");
+    setProblem(null); setFacts(null); setDensity(null); setHour(null); setPlaying(false); setExample(null); setBusy(false); setStage("opening");
     send(message);
   }, [send]);
   const open = useCallback((list: readonly File[]) => { if (!list.length) return; files.current = [...list]; begin({ kind: "open", files: [...list] }); }, [begin]);
@@ -84,14 +86,14 @@ export function useIntake(region: RegionCode) {
   if (playing && hour !== null && hour >= hours - 1) setPlaying(false);
 
   return {
-    stage, found, facts, density, view, share, problem, example, hour, playing, files,
+    stage, found, facts, density, view, busy, share, problem, example, hour, playing, files,
     open,
     tryExample: (what: Kind) => begin({ kind: "example", region, what }),
     /** Reads again with columns that a person has chosen. */
     read: (layout: Layout) => { setProblem(null); setFound((f) => f && { ...f, layout, missing: missing(layout) }); setShare(0); setStage("reading"); send({ kind: "read", region, layout, view }); },
     columns: () => setStage("columns"),
     back: () => setStage(facts ? "ready" : "empty"),
-    show: (part: Partial<View>) => { const next = { ...view, ...part }; setView(next); send({ kind: "view", view: next }); },
+    show: (part: Partial<View>) => { const next = { ...view, ...part }; setView(next); setBusy(true); send({ kind: "view", view: next }); },
     seek: (h: number | null) => { setPlaying(false); setHour(h); },
     toggle: () => { if (playing) return setPlaying(false); if (hour === null || hour >= hours - 1) setHour(0); setPlaying(true); },
     counts: () => new Promise<Counts>((done) => { waiting.current.counts = done; send({ kind: "counts" }); }),

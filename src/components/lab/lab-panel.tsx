@@ -4,6 +4,7 @@ import { BookmarkCheck, BookmarkPlus, LoaderCircle, Play, ShieldCheck, Skull, Sq
 import { Button } from "@/components/ui/button";
 import { Segments } from "@/components/ui/segments";
 import { Slider } from "@/components/ui/slider";
+import { SIMPLE_RMSE } from "@/lib/benchmark/simple";
 import { LIVE_METHODS, type LiveMethod } from "@/lib/fed/aggregate";
 import type { Lab } from "@/lib/lab-types";
 import { METHOD_NAMES } from "@/lib/names";
@@ -24,6 +25,7 @@ type Props = { lab: Lab; choice: Choice; result: Result; live: Live | null; onCh
 export function LabPanel({ lab, choice, result, live, onChange, onRun, onStop, onSave, saving, problem }: Props) {
   const { reference: ref } = lab;
   const { running } = result;
+  const simple = SIMPLE_RMSE[lab.code];
   const steered = live?.rounds.some((r) => r.method !== live.settings.method || r.attacked !== live.settings.attacked);
   const twin = live?.status === "done" && !steered && live.settings.rounds === ref.rounds && live.settings.epsilon === ref.epsilon ? lab.runs.find((r) => r.method === live.settings.method && r.attacked === live.settings.attacked) : undefined;
   return (
@@ -47,8 +49,8 @@ export function LabPanel({ lab, choice, result, live, onChange, onRun, onStop, o
         : <Button className="w-full" onClick={onRun}><Play aria-hidden />{live ? "Run again" : "Run federated training"}</Button>}
       <div>
         <h2 className="text-base">Forecast error in the test week</h2>
-        <p className="mt-1.5 mb-3 text-sm" aria-live="polite">{live?.status === "failed" ? "The training broke off. Run it again." : verdictOf(result, choice)}</p>
-        <ConvergenceChart curve={result.curve} rounds={choice.rounds} name={METHOD_NAMES[choice.method]} marks={result.marks} />
+        <p className="mt-1.5 mb-3 text-sm" aria-live="polite">{live?.status === "failed" ? "The training broke off. Run it again." : verdictOf(result, choice)}{!running && result.rmse !== null && result.rmse <= 1.25 && (result.rmse > simple ? ` A plain moving average, without any training, does better: ${simple.toFixed(3)}.` : ` A plain moving average reaches ${simple.toFixed(3)}.`)}</p>
+        <ConvergenceChart curve={result.curve} rounds={choice.rounds} name={METHOD_NAMES[choice.method]} simple={simple} marks={result.marks} />
         <p className="mt-3 text-sm text-muted">
           {result.source === "stored" ? `Stored benchmark, the mean of ${ref.seeds} trainings.` : live ? `${running ? "Training" : live.saved && live.ms === null ? "One of your saved trainings, made" : "Trained"} in ${live.saved && live.ms === null ? "a" : "this"} browser, seed ${live.settings.seed}${live.ms ? `, in ${(live.ms / 1000).toFixed(0)} seconds` : ""}.` : null}
           {twin && ` Five stored trainings with these settings ended at ${twin.rmse > 2 ? twin.rmse.toFixed(0) : twin.rmse.toFixed(3)} on average.`}
@@ -80,6 +82,7 @@ export function LabPanel({ lab, choice, result, live, onChange, onRun, onStop, o
         <summary className="text-ink">How to read these numbers</summary>
         <div className="mt-2 space-y-2">
           <p>The error is a root mean square over 15, 30 and 60 minutes ahead, in standard deviations of each place, so that trains and bikes count alike. Always forecasting the usual week gives {ref.usualRmse.toFixed(2)}.</p>
+          <p>The moving average takes each place’s own last quarter-hours and pulls their mean towards the usual level. It knows no neighbours and carries no privacy noise. A forecast that does not beat it is not worth its effort.</p>
           <p>Federated trainings add noise so that all rounds together stay within the privacy budget ε, at δ = 10⁻⁵. It protects one quarter of an hour in the records of one district, not everything a single person did. The other two lines carry no noise.</p>
           <p>One training is one draw of the dice. The stored benchmarks are means of {ref.seeds}.</p>
           <p>The flows are synthetic. No operator’s data is in here.</p>

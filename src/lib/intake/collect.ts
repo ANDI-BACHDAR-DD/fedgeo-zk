@@ -1,7 +1,8 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { REGION } from "../city/regions";
 import type { RegionCode } from "../city/types";
-import { datasetFrom, usualError, type Counts } from "../fed/data";
+import { datasetFrom, testDays, usualError, type Counts } from "../fed/data";
+import { simpleError } from "../fed/simple";
 import { haversine, type LngLat } from "../geo";
 import { cityOf, type Layout, type Role } from "./columns";
 import { MIN_DAYS } from "./limits";
@@ -16,9 +17,17 @@ export type Facts = {
   devices: number | null; once: number; median: number;
   /** First and last moment, on the clock of the city. */
   first: number; last: number;
+  shared: Shared | null;
+  /** Fewest and most devices on a day with 24 hours, when there are at least two. */
+  daily: { least: number; most: number } | null;
   training: Training;
 };
-export type Training = { ok: true; days: number; places: number; usual: number } | { ok: false; days: number; why: "DAYS" | "DISTRICTS"; districts: number; places: number };
+/**
+ * Spots that many devices share to the last digit, about a metre. Phones do not do that. Such a point stands for a district, a mast or a
+ * network address, and it draws a crowd on the map where nobody was.
+ */
+export type Shared = { /** So many devices make a point suspicious. */ least: number; points: number; records: number; /** All records, these included. */ of: number; /** Devices that were seen nowhere else. */ only: number; /** Devices at the fullest one. */ most: number };
+export type Training = { ok: true; days: number; test: number; places: number; usual: number; /** Error of a plain moving average. */ simple: number; /** Whether counts were set against the volume of the day before. */ scaled: boolean } | { ok: false; days: number; why: "DAYS" | "DISTRICTS"; districts: number; places: number };
 /** What leaves the worker: hexagons with enough devices, by hour. No device and no single record. */
 export type Density = {
   cells: string[]; near: string[]; /** Devices, or counts, over the whole period. */ total: number[];
@@ -155,34 +164,94 @@ export class Collector {
   }
 }
 
+/** Whole days, but an almost whole one at either end is taken too. */
+function wholeDays(first: number, last: number): { start: number; days: number } {
+  const start = Math.floor(first / DAY) + (first % DAY > DAY / 4 ? 1 : 0);
+  const end = Math.floor(last / DAY) + (last % DAY >= (DAY * 3) / 4 ? 1 : 0);
+  return { start, days: Math.max(0, end - start) };
+}
+
+/**
+ * Sets the counts of phones against the volume of the last 24 hours. A supplier of such data can deliver ten times as many phones from one
+ * day to the next, and without this a model would learn the deliveries. Only what is known at a moment is used: a volume that contained
+ * the rest of the day would tell the forecast about the future. The first day has nothing before it and takes its own mean.
+ */
+export function againstVolume(counts: Float64Array, n: number): Float64Array {
+  const perDay = DAY / BIN;
+  const steps = counts.length / n;
+  const total = Array.from({ length: steps }, (_, t) => { let s = 0; for (let i = 0; i < n; i++) s += counts[t * n + i]!; return s; });
+  const level = total.reduce((a, b) => a + b, 0) / Math.max(1, steps);
+  const first = total.slice(0, perDay).reduce((a, b) => a + b, 0) / perDay;
+  const out = new Float64Array(counts.length);
+  let window = 0;
+  for (let t = 0; t < steps; t++) {
+    window += total[t]! - (t >= perDay ? total[t - perDay]! : 0);
+    const volume = t < perDay ? first : window / perDay;
+    if (volume > 0) for (let i = 0; i < n; i++) out[t * n + i] = (counts[t * n + i]! * level) / volume;
+  }
+  return out;
+}
+
 type Columns = { rows: number; left: LeftOut; device: Int32Array; time: Int32Array; lat: Float32Array; lng: Float32Array; weight: Float32Array | null; node: Int32Array | null; devices: number };
 
 /** The numbers of one import. They stay in the worker, and only sums come out. */
 export class Finished {
-  private counted: Counts | null = null;
-  constructor(readonly region: RegionCode, readonly kind: Layout["kind"], private readonly c: Columns, private readonly nearest: (p: LngLat, device: number) => number) {}
+  private counted = new Map<boolean, Counts>();
+  private known = new Map<boolean, Facts>();
+  /** Marks the records at shared points. */
+  private readonly atShared: Uint8Array;
+  readonly shared: Shared | null = null;
+  constructor(readonly region: RegionCode, readonly kind: Layout["kind"], private readonly c: Columns, private readonly nearest: (p: LngLat, device: number) => number) {
+    this.atShared = new Uint8Array(c.time.length);
+    // Masts are shared by their nature, and counts have no devices.
+    if (kind === "MPD") this.shared = this.findShared();
+  }
+  private findShared(): Shared | null {
+    const { device, lat, lng, devices } = this.c;
+    const least = Math.max(10, Math.min(50, Math.round(devices / 2000)));
+    const spot = (i: number) => Math.round((lat[i]! + 90) * 1e5) * 4e7 + Math.round((lng[i]! + 180) * 1e5);
+    const seen = new Map<number, { last: number; devices: number }>();
+    // The rows of a device stand together, so it is counted once when only the last one is remembered.
+    for (let i = 0; i < device.length; i++) {
+      const s = seen.get(spot(i));
+      if (!s) seen.set(spot(i), { last: device[i]!, devices: 1 }); else if (s.last !== device[i]) { s.last = device[i]!; s.devices++; }
+    }
+    let [points, records, most] = [0, 0, 0];
+    for (const s of seen.values()) if (s.devices >= least) { points++; most = Math.max(most, s.devices); }
+    if (!points) return null;
+    const elsewhere = new Uint8Array(devices);
+    const here = new Uint8Array(devices);
+    for (let i = 0; i < device.length; i++) if (seen.get(spot(i))!.devices >= least) { this.atShared[i] = 1; here[device[i]!] = 1; records++; } else elsewhere[device[i]!] = 1;
+    return { least, points, records, of: device.length, most, only: here.reduce((s, x, d) => s + (x && !elsewhere[d] ? 1 : 0), 0) };
+  }
+  /** Whether a record takes part. */
+  private takes(i: number, keep: boolean) { return keep || this.atShared[i] === 0; }
   get size() { return this.c.time.length; }
 
-  facts(): Facts {
+  /** With `keep`, records at shared points take part. */
+  facts(keep = false): Facts {
+    const ready = this.known.get(keep);
+    if (ready) return ready;
     const { c, kind } = this;
     let [first, last] = [Infinity, -Infinity];
     for (const t of c.time) { if (t < first) first = t; if (t > last) last = t; }
     const seen = new Int32Array(kind === "COUNTS" ? 0 : c.devices);
-    if (seen.length) for (const d of c.device) seen[d]!++;
+    if (seen.length) for (let i = 0; i < c.device.length; i++) if (this.takes(i, keep)) seen[c.device[i]!]!++;
     const active = seen.filter((x) => x > 0).sort();
-    return {
-      region: this.region, kind, rows: c.rows, kept: this.size, left: c.left, devices: kind === "COUNTS" ? null : active.length, first, last,
-      once: active.length ? active.filter((x) => x === 1).length / active.length : 0, median: active[Math.floor(active.length / 2)] ?? 0, training: this.training(first, last),
+    const made: Facts = {
+      region: this.region, kind, rows: c.rows, kept: this.size - (keep || !this.shared ? 0 : this.shared.records), left: c.left, devices: kind === "COUNTS" ? null : active.length, first, last,
+      once: active.length ? active.filter((x) => x === 1).length / active.length : 0, median: active[Math.floor(active.length / 2)] ?? 0, shared: this.shared, daily: this.daily(first, last, keep), training: this.training(first, last, keep),
     };
+    this.known.set(keep, made);
+    return made;
   }
 
   /** Records of every place in steps of 15 minutes. A device counts once for each place and step. Only whole days, but an almost whole one at either end is taken too. */
-  counts(first: number, last: number): Counts {
-    if (this.counted) return this.counted;
+  counts(first: number, last: number, keep = false): Counts {
+    const ready = this.counted.get(keep);
+    if (ready) return ready;
     const { c } = this;
-    const start = Math.floor(first / DAY) + (first % DAY > DAY / 4 ? 1 : 0);
-    const end = Math.floor(last / DAY) + (last % DAY >= (DAY * 3) / 4 ? 1 : 0);
-    const days = Math.max(0, end - start);
+    const { start, days } = wholeDays(first, last);
     const n = REGION[this.region].nodes.length;
     const counts = new Float64Array(days * (DAY / BIN) * n);
     const near = new Map<string, number>();
@@ -190,7 +259,7 @@ export class Finished {
     let before = -1;
     for (let i = 0; i < c.time.length; i++) {
       const step = Math.floor((c.time[i]! - start * DAY) / BIN);
-      if (step < 0 || step >= days * (DAY / BIN)) continue;
+      if (step < 0 || step >= days * (DAY / BIN) || !this.takes(i, keep)) continue;
       let node: number;
       if (c.node) node = c.node[i]!;
       else {
@@ -205,23 +274,48 @@ export class Finished {
       if (node >= 0) counts[step * n + node]! += c.weight ? c.weight[i]! : 1;
     }
     // Day 0 of 1970 was a Thursday.
-    return (this.counted = { counts, days, firstWeekday: (((start + 3) % 7) + 7) % 7 });
+    const made: Counts = { counts: c.weight ? counts : againstVolume(counts, n), days, firstWeekday: (((start + 3) % 7) + 7) % 7 };
+    this.counted.set(keep, made);
+    return made;
   }
 
-  private training(first: number, last: number): Training {
+  private daily(first: number, last: number, keep: boolean): Facts["daily"] {
+    const { c } = this;
+    const { start, days } = wholeDays(first, last);
+    if (c.weight || days < 2) return null;
+    const count = new Int32Array(days);
+    let [device, day] = [-1, -1];
+    for (let i = 0; i < c.time.length; i++) {
+      if (!this.takes(i, keep)) continue;
+      const d = Math.floor(c.time[i]! / DAY) - start;
+      if (c.device[i] === device && d === day) continue;
+      [device, day] = [c.device[i]!, d];
+      if (d >= 0 && d < days) count[d]!++;
+    }
+    return { least: Math.min(...count), most: Math.max(...count) };
+  }
+
+  private training(first: number, last: number, keep: boolean): Training {
     if (!this.size) return { ok: false, why: "DAYS", days: 0, districts: 0, places: 0 };
-    const counts = this.counts(first, last);
+    const counts = this.counts(first, last, keep);
     if (counts.days < MIN_DAYS) return { ok: false, why: "DAYS", days: counts.days, districts: 0, places: 0 };
+    const { days } = counts;
+    const test = testDays(days);
     const data = datasetFrom(this.region, counts);
     const districts = data.clients.filter((x) => x.nodes.length).length;
     const places = data.clients.reduce((s, x) => s + x.nodes.length, 0);
-    return districts === 9 ? { ok: true, days: counts.days, places, usual: usualError(data) } : { ok: false, why: "DISTRICTS", days: counts.days, districts, places };
+    return districts === 9 ? { ok: true, days, test, places, usual: usualError(data), simple: simpleError(data), scaled: this.c.weight === null } : { ok: false, why: "DISTRICTS", days: counts.days, districts, places };
   }
 
   /** How many different devices were in each hexagon, in all and hour by hour. Fewer than `least` are not told. */
-  density(resolution: number, least: number): Density {
-    const { c } = this;
-    const n = this.size;
+  density(resolution: number, least: number, keep = false): Density {
+    let { c } = this;
+    if (!keep && this.shared) {
+      const some = Uint32Array.from({ length: this.size }, (_, i) => i).filter((i) => this.takes(i, keep));
+      const pick = <T extends Int32Array | Float32Array>(from: T): T => { const out = from.slice(0, some.length) as T; some.forEach((i, k) => { out[k] = from[i]!; }); return out; };
+      c = { ...c, device: pick(c.device), time: pick(c.time), lat: pick(c.lat), lng: pick(c.lng) };
+    }
+    const n = c.time.length;
     const counting = c.weight !== null;
     const enough = counting ? 0 : least;
     let [first, last] = [Infinity, -Infinity];

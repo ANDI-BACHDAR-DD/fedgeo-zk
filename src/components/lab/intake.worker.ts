@@ -8,18 +8,19 @@ import { exampleOf } from "@/lib/intake/examples";
 import { IntakeError, type ReadXlsx } from "@/lib/intake/files";
 import { Session, type Found } from "@/lib/intake/session";
 
-export type View = { resolution: 7 | 8; least: number };
+export type View = { resolution: 7 | 8; least: number; /** Whether records at shared points take part. */ keep: boolean };
 export type ToIntake =
   | { kind: "open"; files: File[] } | { kind: "example"; region: RegionCode; what: Kind }
   | { kind: "read"; region: RegionCode; layout: Layout; view: View } | { kind: "view"; view: View } | { kind: "counts" } | { kind: "export"; view: View };
 export type FromIntake =
   | { kind: "found"; found: Found; /** The files of an example, so that they can be downloaded. */ files?: File[] } | { kind: "progress"; share: number } | { kind: "ready"; facts: Facts; density: Density }
-  | { kind: "density"; density: Density } | { kind: "counts"; counts: Counts } | { kind: "csv"; text: string } | { kind: "problem"; message: string };
+  | { kind: "density"; density: Density; facts: Facts } | { kind: "counts"; counts: Counts } | { kind: "csv"; text: string } | { kind: "problem"; message: string };
 
 const say = (message: FromIntake) => postMessage(message);
 let session: Session | null = null;
 let done: Finished | null = null;
 let facts: Facts | null = null;
+let keep = false;
 
 /** Sums for each hexagon and hour, as they are on the screen. The threshold holds for the file too. */
 function csvOf({ cells, byHour, from }: Density, unit: string): string {
@@ -40,12 +41,17 @@ async function handle(data: ToIntake) {
     case "read": {
       let told = 0;
       done = await session!.read(data.region, data.layout, (share) => { if (share - told > 0.02) { told = share; say({ kind: "progress", share }); } });
-      facts = done.facts();
-      return say({ kind: "ready", facts, density: done.density(data.view.resolution, data.view.least) });
+      keep = data.view.keep;
+      facts = done.facts(keep);
+      return say({ kind: "ready", facts, density: done.density(data.view.resolution, data.view.least, keep) });
     }
-    case "view": return done && say({ kind: "density", density: done.density(data.view.resolution, data.view.least) });
-    case "counts": return done && facts && say({ kind: "counts", counts: done.counts(facts.first, facts.last) });
-    case "export": return done && say({ kind: "csv", text: csvOf(done.density(data.view.resolution, data.view.least), done.kind === "COUNTS" ? "count" : "devices") });
+    case "view": {
+      if (!done || !facts) return;
+      if (data.view.keep !== keep) { keep = data.view.keep; facts = done.facts(keep); }
+      return say({ kind: "density", facts, density: done.density(data.view.resolution, data.view.least, keep) });
+    }
+    case "counts": return done && facts && say({ kind: "counts", counts: done.counts(facts.first, facts.last, keep) });
+    case "export": return done && say({ kind: "csv", text: csvOf(done.density(data.view.resolution, data.view.least, data.view.keep), done.kind === "COUNTS" ? "count" : "devices") });
   }
 }
 

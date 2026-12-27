@@ -23,6 +23,7 @@ Forecast error 15 to 60 minutes ahead in an unseen week, as root mean square in 
 | | Zurich | Yogyakarta |
 |---|---|---|
 | The usual week, no model | 1.014 | 1.112 |
+| Moving average of each place, no training | 0.763 | 0.850 |
 | Each operator alone | 0.780 | 0.845 |
 | All data in one place | 0.750 | 0.836 |
 | FedAvg | 0.769 | 0.855 |
@@ -34,6 +35,7 @@ Forecast error 15 to 60 minutes ahead in an unseen week, as root mean square in 
 | Coordinate-wise median, road operator poisoned | 2.55 | 1.98 |
 
 - **Learning together pays in Zurich** (1.4% less error, better in 5 of 5 trainings) **and not in Yogyakarta** (1.2% more, better in 1 of 5). With three weeks of records instead of two days, each operator alone did slightly better than the shared model in both cities.
+- **None of the federated models beats a plain moving average.** It takes the last 15 to 90 minutes of each place and pulls their mean towards the usual level (`src/lib/fed/simple.ts`). It has no weights to share and no noise, but also no protection: whoever computes it sees the counts of that place, which each operator does anyway. Only the model with all data in one place is better in both cities, by 1.7%. This row was missing in the first version of this table.
 - **The defence pays in both.** One poisoned operator ruins a plain average. Multi-Krum leaves out its three districts in every round. The price without an attacker is about 1%, because three of nine updates are always dropped.
 - **The median is no substitute here.** Without an attacker it is as good as FedAvg. With three hostile districts of nine it gives way too, only more slowly, because the operators differ so much that the middle value is easy to shift.
 - **Privacy is cheap down to ε = 2 and ruinous below 1.** Zurich, FedAvg: 0.761 without noise, 0.763 at ε = 8, 0.769 at 4, 0.787 at 2, 0.873 at 1, 1.357 at 0.5.
@@ -109,7 +111,9 @@ An operator counts as quarantined when Multi-Krum left out all three of its dist
 - **Columns** are found by their names, in English and Indonesian, and otherwise by what is in them. Swapped latitude and longitude, decimal commas, semicolons and files without a header are recognised. What is unclear is asked for, and every guess can be changed.
 - **Times** in seconds, milliseconds or microseconds since 1970 get the time zone of the city, with summer time in Zurich. Text without a zone is taken as local time.
 - **What is left out** is counted and named: repeated records, unreadable times, points more than 60 km from the city, masts without a position.
-- **Training** on imported data needs 14 whole days and enough records in all nine districts. The last quarter of the days is for testing. A device counts once for each place and quarter of an hour, at the nearest of the 27 places within 1 km (1.5 km for masts). Positions do not say who travelled by what, so where operators share a place, each device goes to one of them, and the three operators are then three holders of data, not three ways to travel. Places without records take no part, or they would count as perfectly forecast.
+- **Points that many devices share.** Phones do not agree on a place to the metre. Where at least 50 devices do (fewer in small files), the point stands for a district, a mast or a network address, and it draws a crowd on the map where nobody was. The panel says how many records and devices that concerns and leaves them out unless told otherwise. Calls are exempt, because masts are shared by their nature.
+- **A volume that changes.** Suppliers of such data can deliver ten times as many phones from one day to the next. The panel shows the smallest and the largest day. For the training, counts of phones are set against the total of the 24 hours before, never against anything later.
+- **Training** on imported data needs 8 whole days and enough records in all nine districts. Below 14 days the panel warns that "usual" rests on one or two weekends. The last quarter of the days is for testing, and the moving average is shown beside every result. A device counts once for each place and quarter of an hour, at the nearest of the 27 places within 1 km (1.5 km for masts). Positions do not say who travelled by what, so where operators share a place, each device goes to one of them, and the three operators are then three holders of data, not three ways to travel. Places without records take no part, or they would count as perfectly forecast.
 - **Limits:** two cities only, no `.xls` and no Parquet, and everything has to fit into the memory of the browser. Two million rows (138 MB) took 13 seconds in Node on the machine this was built on. A threshold of five devices is a rule of thumb and no formal guarantee of anonymity.
 
 A test feeds the synthetic counts of the lab through the import and checks that the very dataset of the lab comes out.

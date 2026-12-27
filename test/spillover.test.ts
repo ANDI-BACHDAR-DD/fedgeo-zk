@@ -1,13 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { BENCHMARKS, mean } from "@/lib/benchmark";
+import { SIMPLE_RMSE } from "@/lib/benchmark/simple";
 import { spilloverOf } from "@/lib/benchmark/run";
 import { flowsOf } from "@/lib/city/flows";
 import { REGION } from "@/lib/city/regions";
 import { REGIONS } from "@/lib/city/types";
 import { datasetOf, TRAIN_STEPS } from "@/lib/fed/data";
 import { HORIZONS, predict } from "@/lib/fed/model";
+import { simpleError } from "@/lib/fed/simple";
 import { referenceWeights, testWeekOf } from "@/lib/spillover";
 import { AHEAD, DAY as BINS, WEEK } from "@/lib/spillover-types";
+
+describe("the plain moving average", () => {
+  it.each(REGIONS)("is stored as it comes out in %s, and only the model with all data beats it", (code) => {
+    expect(simpleError(datasetOf(code))).toBeCloseTo(SIMPLE_RMSE[code], 5);
+    expect(mean(BENCHMARKS[code].oracleFinal)).toBeLessThan(SIMPLE_RMSE[code]);
+    expect(mean(BENCHMARKS[code].clean.final.FED_AVG)).toBeGreaterThan(SIMPLE_RMSE[code]);
+  });
+});
 
 describe.each(REGIONS)("the spillover explorer in %s", (code) => {
   const week = testWeekOf(code);

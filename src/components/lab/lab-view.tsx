@@ -133,7 +133,7 @@ export function LabView({ lab, trips, entries, runs: kept }: { lab: Lab; trips: 
           </> : <>
           <div><dt className="text-xs whitespace-nowrap text-muted">Global RMSE</dt><dd className="num leading-tight">{result.rmse === null ? "–" : <AnimatedNumber value={result.rmse} digits={result.rmse > 100 ? 0 : result.rmse > 2 ? 1 : 3} />}</dd></div>
           <div className="whitespace-nowrap max-[1160px]:hidden"><dt className="text-xs text-muted">Privacy spent</dt><dd className="num leading-tight">ε {result.spent.toFixed(1)}<span className="text-muted"> of {choice.epsilon}</span></dd></div>
-          <div><dt className="text-xs whitespace-nowrap text-muted">Saved against raw records</dt><dd className="num leading-tight">{result.savedPct.toFixed(1)}%</dd></div>
+          <div><dt className="text-xs whitespace-nowrap text-muted">Bandwidth saved</dt><dd className="num leading-tight">{result.savedPct.toFixed(1)}%</dd></div>
           </>}
           <SignOut />
         </dl>

@@ -5,7 +5,7 @@ import { flowsOf } from "@/lib/city/flows";
 import { REGION } from "@/lib/city/regions";
 import { REGIONS } from "@/lib/city/types";
 import { datasetFrom, datasetOf } from "@/lib/fed/data";
-import type { Finished } from "@/lib/intake/collect";
+import { againstVolume, type Finished } from "@/lib/intake/collect";
 import { exampleOf } from "@/lib/intake/examples";
 import type { ReadXlsx } from "@/lib/intake/files";
 import { Session } from "@/lib/intake/session";
@@ -162,6 +162,38 @@ describe.each(REGIONS)("the examples for %s", (region) => {
       expect(counts.counts).toEqual(flowsOf(region).counts);
       expect(datasetFrom(region, counts).deviation).toEqual(datasetOf(region).deviation);
     });
+  });
+});
+
+describe("points that many devices share", () => {
+  // Twelve devices at the very same spot, one of them also elsewhere, and three on their own.
+  const crowd = ["maid,latitude,longitude,timestamp", ...Array.from({ length: 12 }, (_, i) => `d${i},-7.75000,110.40000,${1634951335 + i}`), `d0,${HERE},1634951999`, ...[0, 1, 2].map((i) => `e${i},-7.7829${i},110.36${i}1,1634951335`)];
+  it("are found, named and left out, unless they are wanted", async () => {
+    const { done } = await load(file("x.csv", ...crowd));
+    expect(done.facts().shared).toEqual({ least: 10, points: 1, records: 12, of: 16, only: 11, most: 12 });
+    expect([done.facts().kept, done.facts().devices, done.facts(true).kept, done.facts(true).devices]).toEqual([4, 4, 16, 15]);
+    const sum = (keep: boolean) => done.density(8, 1, keep).total.reduce((a, b) => a + b, 0);
+    expect([sum(false), sum(true)]).toEqual([4, 16]);
+  });
+  it("are no matter for masts, which are shared by their nature", async () => {
+    const { done } = await load(file("x.csv", "caller,latitude,longitude,timestamp,duration", ...crowd.slice(1).map((r) => `${r},5`)));
+    expect([done.kind, done.facts().shared]).toEqual(["CDR", null]);
+  });
+});
+
+describe("a volume that changes", () => {
+  it("is taken out, without a look into the future", () => {
+    const [n, days] = [3, 4];
+    // The same pattern every day, with ten times as many phones from the third day on.
+    const counts = Float64Array.from({ length: days * 96 * n }, (_, k) => (1 + (k % n)) * (Math.floor(k / n / 96) >= 2 ? 100 : 10));
+    const out = againstVolume(counts, n);
+    const at = (t: number, i: number) => out[t * n + i]!;
+    expect(at(95, 1)).toBeCloseTo(at(3 * 96 + 95, 1), 6);
+    expect(at(50, 2) / at(50, 0)).toBeCloseTo(3, 6);
+    const later = counts.map((c, k) => (k >= 200 * n ? c * 7 : c));
+    // Only the common scale of all numbers may differ, never the pattern before the change.
+    const other = againstVolume(later, n);
+    expect(other[199 * n]! / other[120 * n]!).toBeCloseTo(out[199 * n]! / out[120 * n]!, 9);
   });
 });
 

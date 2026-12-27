@@ -1,6 +1,7 @@
 import { AUTHOR } from "./author";
 import type { Modality } from "./city/types";
 import type { Lab, LabNode } from "./lab-types";
+import { SIMPLE_RMSE } from "./benchmark/simple";
 import { METHOD_NAMES } from "./names";
 import type { SavedRun } from "./runs";
 import { AHEAD } from "./spillover-types";
@@ -45,7 +46,7 @@ export function tablesOf({ lab, runs }: LatexSource): string {
   const errors = table({
     caption: `Forecast error in ${city}, 15 to 60 minutes ahead in an unseen week, as RMSE in standard deviations of each place. Means of ${ref.seeds} trainings with ${ref.rounds} rounds, federated ones at $\\varepsilon = ${ref.epsilon}$, $\\delta = 10^{-5}$.`,
     label: `error-${slug}`, columns: "lrr", head: ["Model", "No attacker", "One operator poisoned"],
-    body: [[["Usual week, no model", error(ref.usualRmse), "--"], ["Each operator alone", error(any.localRmse), "--"], ["All data in one place", error(any.oracleRmse), "--"]],
+    body: [[["Usual week, no model", error(ref.usualRmse), "--"], ["Moving average, no training", error(SIMPLE_RMSE[lab.code]), "--"], ["Each operator alone", error(any.localRmse), "--"], ["All data in one place", error(any.oracleRmse), "--"]],
       (["FED_AVG", "FED_PROX", "MULTI_KRUM"] as const).map((m) => [METHOD_NAMES[m], error(stored(m, false).rmse), error(stored(m, true).rmse)])],
     note: "All flows are synthetic.",
   });
@@ -108,7 +109,7 @@ and averages the $n-f$ best, here with $f = 3$. In every step, moments are drawn
 What is protected is one quarter of an hour in the records of one district, not everything a single person did. The attacker sends $-4\\Delta_k$ with a little noise from all three districts of one operator.
 
 \\section{Results}
-Table~\\ref{tab:error-${slug}} compares the methods. ${gain > 0 ? `Learning together lowered the error by ${gain.toFixed(1)}\\,\\% against each operator alone.` : `Learning together did not pay: the error was ${(-gain).toFixed(1)}\\,\\% higher than for each operator alone.`} With one operator poisoned, FedAvg ended at ${error(run("FED_AVG", true))} and Multi-Krum at ${error(run("MULTI_KRUM", true))}. ${source.runs.length ? `Table~\\ref{tab:runs-${slug}} lists single trainings. ` : ""}Table~\\ref{tab:traffic-${slug}} shows what is sent, Table~\\ref{tab:privacy-${slug}} the price of privacy, and Table~\\ref{tab:spillover-${slug}} how trouble at one place bears on the forecast at another.
+Table~\\ref{tab:error-${slug}} compares the methods. ${gain > 0 ? `Learning together lowered the error by ${gain.toFixed(1)}\\,\\% against each operator alone.` : `Learning together did not pay: the error was ${(-gain).toFixed(1)}\\,\\% higher than for each operator alone.`} A moving average of each place's own last steps, without any training or noise, reached ${error(SIMPLE_RMSE[lab.code])}. With one operator poisoned, FedAvg ended at ${error(run("FED_AVG", true))} and Multi-Krum at ${error(run("MULTI_KRUM", true))}. ${source.runs.length ? `Table~\\ref{tab:runs-${slug}} lists single trainings. ` : ""}Table~\\ref{tab:traffic-${slug}} shows what is sent, Table~\\ref{tab:privacy-${slug}} the price of privacy, and Table~\\ref{tab:spillover-${slug}} how trouble at one place bears on the forecast at another.
 
 ${tablesOf(source)}
 

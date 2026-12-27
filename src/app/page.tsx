@@ -5,6 +5,7 @@ import { HeroNetwork } from "@/components/landing/hero-network";
 import { Logo } from "@/components/logo";
 import { AUTHOR } from "@/lib/author";
 import { BENCHMARKS, mean } from "@/lib/benchmark";
+import { SIMPLE_RMSE } from "@/lib/benchmark/simple";
 import { REGIONS, type RegionCode } from "@/lib/city/types";
 import { REGION_NAMES } from "@/lib/names";
 import { formatNumber } from "@/lib/utils";
@@ -23,7 +24,7 @@ const STEPS = [
 function Bars({ code }: { code: RegionCode }) {
   const b = BENCHMARKS[code];
   const rows = [
-    ["The usual week, no model", b.usualRmse, "bg-white/25"], ["Each operator alone", mean(b.localFinal), "bg-muted"], ["Together, records stay home", mean(b.clean.final.FED_AVG), "bg-global"],
+    ["The usual week, no model", b.usualRmse, "bg-white/25"], ["A moving average, no training", SIMPLE_RMSE[code], "bg-[#f0abfc]"], ["Each operator alone", mean(b.localFinal), "bg-muted"], ["Together, records stay home", mean(b.clean.final.FED_AVG), "bg-global"],
     ["All data in one place", mean(b.oracleFinal), "bg-ink"], ["Together, one poisoned, with Multi-Krum", mean(b.attacked.final.MULTI_KRUM), "bg-alert"],
   ] as const;
   return (
@@ -65,7 +66,7 @@ export default function Home() {
       <section className="mx-auto max-w-5xl px-5 py-24 sm:px-8 sm:py-32">
         <h2 className="max-w-2xl text-3xl sm:text-5xl">What learning together is worth</h2>
         <p className="mt-5 max-w-2xl text-lg text-muted">
-          In Zurich the shared model beats each operator alone by {gain(zrh).toFixed(1)}%, in {wins} of {zrh.seeds} trainings. In Yogyakarta it does not pay: the error is {(-gain(jog)).toFixed(1)}% higher. What does pay in both cities is the defence. With one operator poisoned, a plain average ends {formatNumber(mean(zrh.attacked.final.FED_AVG) / zrh.usualRmse)} times worse than no model at all, while Multi-Krum stays close to what everyone reaches alone.
+          In Zurich the shared model beats each operator alone by {gain(zrh).toFixed(1)}%, in {wins} of {zrh.seeds} trainings. In Yogyakarta it does not pay: the error is {(-gain(jog)).toFixed(1)}% higher. In neither city does it beat a plain moving average of each place’s own last quarter-hours, which needs no training at all. The model with all data in one place does, by {(100 * (1 - mean(zrh.oracleFinal) / SIMPLE_RMSE.ZRH)).toFixed(1)} and {(100 * (1 - mean(jog.oracleFinal) / SIMPLE_RMSE.JOG)).toFixed(1)}%. What does pay in both cities is the defence. With one operator poisoned, a plain average ends {formatNumber(mean(zrh.attacked.final.FED_AVG) / zrh.usualRmse)} times worse than no model at all, while Multi-Krum stays close to what everyone reaches alone.
         </p>
         <div className="mt-14 grid gap-x-16 gap-y-14 md:grid-cols-2">{REGIONS.map((code) => <Bars key={code} code={code} />)}</div>
         <p className="mt-10 max-w-2xl text-sm text-muted">Forecast error 15 to 60 minutes ahead in a week the models never saw, in standard deviations of each place. Shorter is better. Means of {zrh.seeds} trainings with {zrh.rounds} rounds each, at a privacy budget of ε = {zrh.epsilon}. All flows are synthetic.</p>

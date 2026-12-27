@@ -8,13 +8,13 @@ export type Curve = { round: number; local: number; oracle: number; shared: numb
 const WILD = 1.25;
 
 /** Test error round by round, growing while a training runs. */
-export function ConvergenceChart({ curve, rounds, name, marks }: { curve: readonly Curve[]; rounds: number; name: string; /** Rounds in which the attack was switched on or off. */ marks: readonly { round: number; attacked: boolean }[] }) {
+export function ConvergenceChart({ curve, rounds, name, simple, marks }: { curve: readonly Curve[]; rounds: number; name: string; /** Error of a plain moving average, which needs no training. */ simple?: number; /** Rounds in which the attack was switched on or off. */ marks: readonly { round: number; attacked: boolean }[] }) {
   const last = curve.at(-1);
   const most = Math.max(...curve.map((c) => c.shared ?? 0));
   const wild = most > WILD;
   const top = [2, 5, 10, 100, 1000].find((t) => t >= most) ?? 10 ** Math.ceil(Math.log10(most));
   // Data of one's own may lie outside the band that fits the two cities.
-  const all = curve.flatMap((c) => [c.local, c.oracle, ...(c.shared === null ? [] : [c.shared])]);
+  const all = curve.flatMap((c) => [c.local, c.oracle, ...(c.shared === null ? [] : [c.shared])]).concat(simple ?? []);
   const [low, high] = [Math.min(7, Math.floor(10 * Math.min(...all, 0.7))), Math.max(12, Math.ceil(10 * Math.max(...all.filter((v) => v <= WILD), 1.2)))];
   const useless = (last?.shared ?? 0) > WILD;
   const series = [
@@ -41,6 +41,7 @@ export function ConvergenceChart({ curve, rounds, name, marks }: { curve: readon
                 </div>
               ) : null}
             />
+            {simple !== undefined && <ReferenceLine y={simple} stroke="#f0abfc" strokeOpacity={0.9} strokeWidth={1.25} />}
             {marks.map((m) => <ReferenceLine key={m.round} x={m.round} stroke={m.attacked ? "#fb7185" : "#9aa6bd"} strokeOpacity={0.7} strokeDasharray="3 3" />)}
             {series.map((s) => <Line key={s.key} dataKey={s.key} name={s.name} stroke={s.color} strokeWidth={s.width} {...(s.dash && { strokeDasharray: s.dash })} dot={false} activeDot={{ r: 4, strokeWidth: 0 }} isAnimationActive={false} type="linear" />)}
           </LineChart>
@@ -55,6 +56,7 @@ export function ConvergenceChart({ curve, rounds, name, marks }: { curve: readon
             <span className="num">{value(last?.[s.key])}</span>
           </li>
         ))}
+        {simple !== undefined && <li className="flex items-center gap-2.5"><svg width="22" height="6" aria-hidden><line x1="0" x2="22" y1="3" y2="3" stroke="#f0abfc" strokeWidth="1.25" /></svg><span className="flex-1">Moving average, no training</span><span className="num">{value(simple)}</span></li>}
       </ul>
     </div>
   );

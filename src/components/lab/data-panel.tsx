@@ -10,7 +10,7 @@ import { Slider } from "@/components/ui/slider";
 import type { RegionCode } from "@/lib/city/types";
 import { LIVE_METHODS, type LiveMethod } from "@/lib/fed/aggregate";
 import type { Counts } from "@/lib/fed/data";
-import { MIN_DAYS, type Facts, type LeftOut } from "@/lib/intake/limits";
+import { GOOD_DAYS, MIN_DAYS, type Facts, type LeftOut } from "@/lib/intake/limits";
 import { KINDS, missing, USES, type Kind, type Layout, type Role } from "@/lib/intake/columns";
 import type { Found } from "@/lib/intake/session";
 import { METHOD_NAMES, REGION_NAMES } from "@/lib/names";
@@ -98,12 +98,14 @@ const save = (parts: BlobPart[], name: string, type: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 const RESOLUTIONS = [{ value: "8", name: "Fine, 0.7 km²" }, { value: "7", name: "Coarse, 5 km²" }] as const;
+const SHARED = [{ value: "leave", name: "Leave out" }, { value: "keep", name: "Keep" }] as const;
 const SPANS = [{ value: "all", name: "Whole period" }, { value: "hour", name: "Hour by hour" }] as const;
 
 function Ready({ region, found, facts, intake, own }: { region: RegionCode; found: Found; facts: Facts; intake: Intake; own: ReturnType<typeof useTraining> }) {
-  const { density, view, hour, example } = intake;
+  const { density, view, busy, hour, example } = intake;
   const counting = facts.kind === "COUNTS";
-  const left = (Object.keys(LEFT) as (keyof LeftOut)[]).filter((k) => facts.left[k] > 0);
+  const without = (Object.keys(LEFT) as (keyof LeftOut)[]).filter((k) => facts.left[k] > 0).map((k) => `${formatNumber(facts.left[k])} ${LEFT[k]}`);
+  if (facts.shared && facts.kept < facts.shared.of) without.push(`${formatNumber(facts.shared.records)} at shared points`);
   const shown = density && (hour === null ? density.cells.length : density.byHour[hour]!.cell.length);
   const rows: [string, string][] = [
     ["Kind", KIND_NAMES[facts.kind]], ["Rows used", `${formatNumber(facts.kept)} of ${formatNumber(facts.rows)}`], ...(facts.devices === null ? [] : [["Devices", formatNumber(facts.devices)]] as [string, string][]),
@@ -115,12 +117,21 @@ function Ready({ region, found, facts, intake, own }: { region: RegionCode; foun
         <h2 className="text-xl">{example ? "Example data" : "Your data"}</h2>
         <p className="mt-1 truncate text-sm text-muted" title={found.files.join(", ")}>{found.files.length === 1 ? found.files[0] : `${found.files.length} tables, ${found.files[0]} and others`}</p>
         <dl className="mt-3 divide-y text-sm">{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-4 py-1.5"><dt className="text-muted">{k}</dt><dd className="num text-right">{v}</dd></div>)}</dl>
-        {left.length > 0 && <p className="mt-2 text-sm text-muted">Left out: {left.map((k) => `${formatNumber(facts.left[k])} ${LEFT[k]}`).join(", ")}.</p>}
+        {without.length > 0 && <p className="mt-2 text-sm text-muted">Left out: {without.join(", ")}.</p>}
         {found.ignored.length > 0 && <p className="mt-2 text-sm text-muted">Not used, because the columns differ: {found.ignored.join(", ")}.</p>}
         {facts.once > 0.4 && <p className="mt-2 text-sm">{Math.round(100 * facts.once)}% of the devices appear only once. So this data shows where people were, not which way they went.</p>}
+        {facts.daily && facts.daily.most > 2 * facts.daily.least && <p className="mt-2 text-sm">Between {formatNumber(facts.daily.least)} and {formatNumber(facts.daily.most)} devices a day. Days differ by how much was delivered, so compare places, not days.</p>}
         <button type="button" onClick={intake.columns} className="mt-2 text-sm underline decoration-white/30 underline-offset-4 hover:decoration-ink">Check the columns</button>
       </div>
 
+      {facts.shared && (
+        <div className="border-t pt-4">
+          <h3 className="text-base">Points that many devices share</h3>
+          <p className="mt-1.5 text-sm text-muted">{formatNumber(facts.shared.points)} {facts.shared.points === 1 ? "point is" : "points are"} the same to the metre for {facts.shared.least} devices or more, the fullest for {formatNumber(facts.shared.most)}. They hold {Math.round((100 * facts.shared.records) / facts.shared.of)}% of the records, and {formatNumber(facts.shared.only)} devices were seen nowhere else. Such a point usually stands for a district, a mast or a network, not for where a phone was.</p>
+          <Segments label="Records at shared points" value={view.keep ? "keep" : "leave"} options={SHARED} onChange={(v) => { own.clear(); intake.show({ keep: v === "keep" }); }} className="mt-3" />
+          <p role="status" className="mt-2 h-5 text-sm text-muted">{busy ? "Counting again…" : ""}</p>
+        </div>
+      )}
       <div className="space-y-4 border-t pt-4">
         <Segments label="Period on the map" value={hour === null ? "all" : "hour"} options={SPANS} onChange={(v) => intake.seek(v === "all" ? null : Math.max(0, density?.perHour.reduce((best, x, i, all) => (x.records > all[best]!.records ? i : best), 0) ?? 0))} />
         <HourBar intake={intake} className="lg:hidden" />
@@ -193,14 +204,15 @@ function OwnTraining({ region, facts, intake, own }: { region: RegionCode; facts
     <div className="space-y-3 border-t pt-4" aria-labelledby={label}>
       <div>
         <h3 id={label} className="text-base">Training on this data</h3>
-        <p className="mt-1.5 text-sm text-muted">{t.days} whole days, records at {t.places} of 27 places. The last quarter of the days is kept for testing. Without any model, the error is {t.usual.toFixed(3)}.</p>
+        <p className="mt-1.5 text-sm text-muted">{t.days} whole days, records at {t.places} of 27 places. The last {t.test === 1 ? "day is" : `${t.test} days are`} kept for testing. {t.scaled ? "Counts are set against the volume of the 24 hours before, because the number of phones changes. " : ""}Always forecasting the usual level gives an error of {t.usual.toFixed(3)}, a plain moving average {t.simple.toFixed(3)}.</p>
+        {t.days < GOOD_DAYS && <p className="mt-2 text-sm">Below {GOOD_DAYS} days, “usual” rests on one or two weekends. Read the result as a first try, not as a finding.</p>}
       </div>
       <Segments label="How the server combines the updates" value={method} options={LIVE_METHODS.map((value) => ({ value, name: METHOD_NAMES[value] }))} onChange={(m) => steer(m, attacked)} className="[&_button]:px-2" />
       <Button variant="outline" size="sm" className={cn("w-full", attacked && "border-alert/60 bg-alert/12")} aria-pressed={attacked} onClick={() => steer(method, !attacked)}><Skull aria-hidden />{attacked ? "Road operator is poisoned" : "Poison the road operator"}</Button>
       {running ? <Button variant="outline" className="w-full" onClick={own.stop}><Square aria-hidden />Stop training</Button> : <Button className="w-full" onClick={() => void run()}><Play aria-hidden />{live ? "Run again" : "Run federated training"}</Button>}
       {live && <>
-        <p className="text-sm" aria-live="polite">{outcome(live, t.usual)}</p>
-        <ConvergenceChart curve={live.rounds.map((r) => ({ round: r.round, local: r.local, oracle: r.oracle, shared: r.rmse }))} rounds={ROUNDS} name={METHOD_NAMES[last?.method ?? method]} marks={live.rounds.flatMap((r, i) => (i > 1 && r.attacked !== live.rounds[i - 1]!.attacked ? [{ round: r.round, attacked: r.attacked }] : []))} />
+        <p className="text-sm" aria-live="polite">{outcome(live, t.usual, t.simple)}</p>
+        <ConvergenceChart curve={live.rounds.map((r) => ({ round: r.round, local: r.local, oracle: r.oracle, shared: r.rmse }))} rounds={ROUNDS} simple={t.simple} name={METHOD_NAMES[last?.method ?? method]} marks={live.rounds.flatMap((r, i) => (i > 1 && r.attacked !== live.rounds[i - 1]!.attacked ? [{ round: r.round, attacked: r.attacked }] : []))} />
       </>}
       {facts.kind !== "COUNTS" && <p className="text-sm text-muted">Positions do not say who travelled by what. A device counts for the nearest place, and where operators share one, for one of them. So the three operators here are three holders of data, not three ways to travel.</p>}
       <p className="text-sm text-muted">{ROUNDS} rounds at ε {EPSILON}, seed {live?.settings.seed ?? seed}. It runs in this browser, and no counts leave it.</p>
@@ -208,7 +220,7 @@ function OwnTraining({ region, facts, intake, own }: { region: RegionCode; facts
   );
 }
 
-function outcome(live: Live, usual: number): string {
+function outcome(live: Live, usual: number, simple: number): string {
   const last = live.rounds.at(-1);
   if (live.status === "failed") return "The training broke off. Run it again.";
   if (!last || (live.status === "running" && last.round < 3)) return "The first rounds are under way.";
@@ -217,5 +229,6 @@ function outcome(live: Live, usual: number): string {
   const change = 100 * (1 - last.rmse / last.local);
   const base = 100 * (1 - last.rmse / usual);
   const first = Math.abs(change) < 1 ? "Learning together and learning alone came out about even" : change > 0 ? `Learning together lowered the error by ${change.toFixed(1)}% against each operator alone` : `Learning together did not pay: the error was ${(-change).toFixed(1)}% higher than each operator alone`;
-  return `${first}. Against the usual level it is ${Math.abs(base).toFixed(0)}% ${base >= 0 ? "lower" : "higher"}.`;
+  const plain = 100 * (1 - last.rmse / simple);
+  return `${first}. Against the usual level it is ${Math.abs(base).toFixed(0)}% ${base >= 0 ? "lower" : "higher"}, against a plain moving average ${Math.abs(plain).toFixed(1)}% ${plain >= 0 ? "lower" : "higher"}.`;
 }
