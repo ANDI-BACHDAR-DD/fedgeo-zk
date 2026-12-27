@@ -1,6 +1,7 @@
+import { replaceCounts, type Counts } from "@/lib/fed/data";
 import { LiveTraining, type LiveRound, type LiveSettings, type Steering } from "@/lib/fed/live";
 
-export type ToTrainer = { kind: "start"; settings: LiveSettings } | { kind: "steer"; to: Steering };
+export type ToTrainer = { kind: "start"; settings: LiveSettings; /** Counts of one's own in place of the synthetic ones. */ counts?: Counts } | { kind: "steer"; to: Steering };
 export type FromTrainer = { kind: "client"; client: number } | { kind: "round"; result: LiveRound } | { kind: "done"; ms: number };
 
 const say = (message: FromTrainer) => postMessage(message);
@@ -11,6 +12,7 @@ let training: LiveTraining | null = null;
 addEventListener("message", ({ data }: MessageEvent<ToTrainer>) => {
   if (data.kind === "steer") return training?.steer(data.to);
   const begun = performance.now();
+  if (data.counts) replaceCounts(data.settings.region, data.counts);
   training = new LiveTraining(data.settings, (client) => say({ kind: "client", client }));
   const step = () => {
     const from = performance.now();

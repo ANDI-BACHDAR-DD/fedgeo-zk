@@ -10,9 +10,11 @@ Rail, bike and road operators of one city train a shared traffic forecast withou
 - **Results** (in the lab): what has to be sent, what privacy costs, the trainings you saved, and LaTeX tables or a whole document to download.
 - **Green proofs:** choose an invented commuter and press "Generate zero-knowledge proof". The auditor on the right learns that at least 5 km were green, and neither where nor how far. Change one bit and watch the proof fail. Höngg to Oerlikon was driven, so there is no proof to be had.
 
+- **Import data:** press the button beside the views, or drop files anywhere. CSV, TSV, XLSX, or a ZIP with many of them, as phone positions (MPD), calls with masts (CDR), or counts. Without data of your own, press one of the three examples.
+
 **Status: complete.** All four phases are in place: the interface with its database and dataset, training live in the browser, zero-knowledge proofs of green trips, and the spillover explorer with saved trainings and exports.
 
-**How far to trust it.** No operator's data is in here. The flows, the commuters and the way trouble spreads are made up, so the results compare methods and say nothing about real operators. The proofs follow published protocols, but **nobody has audited this code**, and records are signed with a public demo key. An independent project, not affiliated with ETH Zurich, SBB, PubliBike, KAI, TransJogja or UGM.
+**How far to trust it.** No operator's data is in here, and what you import stays in your browser. The flows, the commuters and the way trouble spreads are made up, so the results compare methods and say nothing about real operators. The proofs follow published protocols, but **nobody has audited this code**, and records are signed with a public demo key. An independent project, not affiliated with ETH Zurich, SBB, PubliBike, KAI, TransJogja or UGM.
 
 ## Results
 
@@ -93,6 +95,24 @@ The attack in the benchmarks is a crude one: the opposite of what was learned, f
 All nine clients run on one machine here. Nothing is sent over a network, and the noise comes from a seeded generator so that runs can be repeated. A real deployment would need separate machines, an authenticated channel, and a cryptographically secure source of noise.
 
 An operator counts as quarantined when Multi-Krum left out all three of its districts in most of the last five rounds. Where the browser has no WebGL, a flat drawing takes the place of the map.
+
+## Importing data of your own
+
+`src/lib/intake` reads files in a web worker of the page. **Nothing is uploaded, stored or logged.** Device names become running numbers at once, and only sums leave the worker: how many different devices were in a hexagon in an hour, never which. Hexagons with fewer than five devices are hidden. The threshold can be changed, and the panel warns below three.
+
+| Kind | Needs | Example of a header |
+|---|---|---|
+| Phone positions (MPD) | device, latitude, longitude, time | `maid,latitude,longitude,timestamp` |
+| Calls (CDR) | caller, time, mast, and a second file with the masts, or positions in the same file | `caller_id,start_time,duration_s,cell_id` and `cell_id,latitude,longitude` |
+| Counts | time, count, and a place or position. An operator, where several share a place | `time,place,operator,count` |
+
+- **Columns** are found by their names, in English and Indonesian, and otherwise by what is in them. Swapped latitude and longitude, decimal commas, semicolons and files without a header are recognised. What is unclear is asked for, and every guess can be changed.
+- **Times** in seconds, milliseconds or microseconds since 1970 get the time zone of the city, with summer time in Zurich. Text without a zone is taken as local time.
+- **What is left out** is counted and named: repeated records, unreadable times, points more than 60 km from the city, masts without a position.
+- **Training** on imported data needs 14 whole days and enough records in all nine districts. The last quarter of the days is for testing. A device counts once for each place and quarter of an hour, at the nearest of the 27 places within 1 km (1.5 km for masts). Positions do not say who travelled by what, so where operators share a place, each device goes to one of them, and the three operators are then three holders of data, not three ways to travel. Places without records take no part, or they would count as perfectly forecast.
+- **Limits:** two cities only, no `.xls` and no Parquet, and everything has to fit into the memory of the browser. Two million rows (138 MB) took 13 seconds in Node on the machine this was built on. A threshold of five devices is a rule of thumb and no formal guarantee of anonymity.
+
+A test feeds the synthetic counts of the lab through the import and checks that the very dataset of the lab comes out.
 
 ## Saved trainings and the LaTeX export
 

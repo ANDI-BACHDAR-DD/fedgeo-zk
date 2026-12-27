@@ -1,7 +1,7 @@
 import { PolygonLayer } from "@deck.gl/layers";
 import { cellToBoundary, cellToLatLng } from "h3-js";
 import type { Trip } from "@/lib/green/rules";
-import type { ProofScene } from "./types";
+import type { DenseScene, ProofScene } from "./types";
 
 type Rgb = [number, number, number];
 type Column = { cell: string; meters: number; color: Rgb };
@@ -51,3 +51,20 @@ export function hexagonLayer(trip: Trip, corridor: readonly string[], { side, ve
     parameters: { depthCompare: "less-equal", depthWriteEnabled: true },
   });
 }
+
+/** One hue, from dark to light with the value. */
+export const shade = (share: number): Rgb => [52 + 120 * share, 50 + 145 * share, 150 + 105 * share].map(Math.round) as Rgb;
+export type Heap = { cell: string; value: number; near: string };
+/** An import as columns on hexagons. Every column is as high as its number, measured against the largest. */
+export function densityLayer({ cells, near, values, most }: DenseScene, height: number, calm: boolean) {
+  const share = (h: Heap) => h.value / (most || 1);
+  return new PolygonLayer<Heap>({
+    id: "density", data: cells.map((cell, i) => ({ cell, value: values[i]!, near: near[i]! })), getPolygon: (h) => outline(h.cell), extruded: true, wireframe: true, pickable: true,
+    getElevation: (h) => (h.value ? 40 + height * share(h) : 0),
+    // The eye tells small numbers apart by their shade, which height alone would hide.
+    getFillColor: (h) => [...shade(Math.sqrt(share(h))), h.value ? 205 : 0], getLineColor: (h) => [199, 210, 254, h.value ? 120 : 0],
+    material: { ambient: 0.7, diffuse: 0.55, shininess: 60, specularColor: [40, 45, 80] }, updateTriggers: { getElevation: [values], getFillColor: [values], getLineColor: [values] },
+    transitions: calm ? {} : { getElevation: { duration: 500, enter: () => [0] } }, parameters: { depthCompare: "less-equal", depthWriteEnabled: true },
+  });
+}
+export const captionOfHeap = (h: Heap, unit: string) => `${h.value.toLocaleString("en-US")} ${unit}\n${h.near}`;

@@ -77,7 +77,7 @@ export function* federated(settings: Settings, onClient: (client: number) => voi
   const graph = inside(data.graph);
   const tape = new Tape(data.nodes);
   const sigma = noiseFor(region, epsilon, rounds);
-  const everyone = Array.from({ length: data.nodes }, (_, i) => i);
+  const everyone = data.clients.flatMap((c) => c.nodes);
   const learners = data.clients.map((c) => { const u = random(seed * 1000 + c.client + 1); return { ...c, learner: new Learner(data, graph, c.nodes, tape, u, normals(u)) }; });
   const noise = normals(random(seed * 1000 + 77));
   const w = initialWeights(normals(random(seed)));

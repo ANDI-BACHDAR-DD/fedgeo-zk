@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Counts } from "@/lib/fed/data";
 import type { LiveRound, LiveSettings, Steering } from "@/lib/fed/live";
 import type { FromTrainer, ToTrainer } from "./trainer.worker";
 
@@ -19,7 +20,7 @@ export function useTraining() {
   const end = useCallback(() => { worker.current?.terminate(); worker.current = null; }, []);
   useEffect(() => end, [end]);
 
-  const start = useCallback((settings: LiveSettings) => {
+  const start = useCallback((settings: LiveSettings, counts?: Counts) => {
     end();
     const tell = (signal: Signal) => { for (const listener of listeners.current) listener(signal); };
     const w = (worker.current = new Worker(new URL("./trainer.worker.ts", import.meta.url), { type: "module" }));
@@ -34,7 +35,7 @@ export function useTraining() {
       end();
     };
     w.onerror = () => { setLive((l) => l && { ...l, status: "failed" }); end(); };
-    w.postMessage({ kind: "start", settings } satisfies ToTrainer);
+    w.postMessage({ kind: "start", settings, ...(counts && { counts }) } satisfies ToTrainer);
   }, [end]);
   const steer = useCallback((to: Steering) => worker.current?.postMessage({ kind: "steer", to } satisfies ToTrainer), []);
   const stop = useCallback(() => { end(); setLive((l) => l && { ...l, status: "stopped" }); }, [end]);

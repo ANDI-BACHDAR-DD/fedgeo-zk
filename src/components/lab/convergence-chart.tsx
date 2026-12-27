@@ -13,6 +13,9 @@ export function ConvergenceChart({ curve, rounds, name, marks }: { curve: readon
   const most = Math.max(...curve.map((c) => c.shared ?? 0));
   const wild = most > WILD;
   const top = [2, 5, 10, 100, 1000].find((t) => t >= most) ?? 10 ** Math.ceil(Math.log10(most));
+  // Data of one's own may lie outside the band that fits the two cities.
+  const all = curve.flatMap((c) => [c.local, c.oracle, ...(c.shared === null ? [] : [c.shared])]);
+  const [low, high] = [Math.min(7, Math.floor(10 * Math.min(...all, 0.7))), Math.max(12, Math.ceil(10 * Math.max(...all.filter((v) => v <= WILD), 1.2)))];
   const useless = (last?.shared ?? 0) > WILD;
   const series = [
     { key: "local", name: "Each operator alone", color: "#9aa6bd", dash: "5 4", width: 2 },
@@ -28,7 +31,7 @@ export function ConvergenceChart({ curve, rounds, name, marks }: { curve: readon
           <LineChart data={[...curve]} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid stroke="rgb(255 255 255 / 0.07)" vertical={false} />
             <XAxis dataKey="round" type="number" domain={[0, rounds]} ticks={ticks} tick={{ fill: "#9aa6bd", fontSize: 12 }} tickLine={false} axisLine={{ stroke: "rgb(255 255 255 / 0.16)" }} />
-            <YAxis {...(wild ? { scale: "log" as const, domain: [0.5, top], ticks: [0.5, 1, 2, 5, 10, 100, 1000].filter((t) => t <= top && (top <= 10 || t === 0.5 || Number.isInteger(Math.log10(t)))) } : { domain: [0.7, 1.2], ticks: [0.7, 0.8, 0.9, 1, 1.1, 1.2] })} allowDataOverflow tick={{ fill: "#9aa6bd", fontSize: 12 }} tickLine={false} axisLine={false} width={36} />
+            <YAxis {...(wild ? { scale: "log" as const, domain: [0.5, top], ticks: [0.5, 1, 2, 5, 10, 100, 1000].filter((t) => t <= top && (top <= 10 || t === 0.5 || Number.isInteger(Math.log10(t)))) } : { domain: [low / 10, high / 10], ticks: Array.from({ length: high - low + 1 }, (_, i) => (low + i) / 10) })} allowDataOverflow tick={{ fill: "#9aa6bd", fontSize: 12 }} tickLine={false} axisLine={false} width={36} />
             <Tooltip
               cursor={{ stroke: "rgb(255 255 255 / 0.3)" }}
               content={({ active, payload, label }) => active && payload?.length ? (

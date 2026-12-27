@@ -13,7 +13,7 @@ import type { Lab } from "@/lib/lab-types";
 import { addNames, CALM, CITY_STYLE, WIDE } from "./city-style";
 import { captionOf, columnLayers, pillarsOf, type Pillar } from "./columns";
 import { FlatMap } from "./flat-map";
-import { hexagonLayer } from "./hexagons";
+import { captionOfHeap, densityLayer, hexagonLayer, type Heap } from "./hexagons";
 import { airLayers, CRIMSON, FLIGHT_MS, RING_MS, stageOf, VIOLET, type Packet } from "./stage";
 import { ASIDE, type LabMapProps } from "./types";
 
@@ -21,6 +21,7 @@ maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
 const LANE = [0, -3, 3] as const;
 const EMPTY = { type: "FeatureCollection" as const, features: [] };
+const TIP = { background: "#0f1520", color: "#eef1f8", border: "1px solid rgb(255 255 255 / 0.12)", borderRadius: "10px", padding: "8px 12px", fontSize: "14px", whiteSpace: "pre" };
 const round = { "line-cap": "round", "line-join": "round" } as const;
 
 const cells = (list: readonly string[]) => ({
@@ -63,7 +64,7 @@ export default function LabMap(props: LabMapProps) {
   return able ? <CityMap {...props} /> : <FlatMap {...props} />;
 }
 
-function CityMap({ lab, mode, node, onNode, trip, proof, spill, visit, hostile, signals, running }: LabMapProps) {
+function CityMap({ lab, mode, node, onNode, trip, proof, spill, visit, dense, hostile, signals, running }: LabMapProps) {
   const [close, setClose] = useState(false);
   const { side, verdict } = proof;
   const box = useRef<HTMLDivElement>(null);
@@ -105,20 +106,22 @@ function CityMap({ lab, mode, node, onNode, trip, proof, spill, visit, hostile, 
   useEffect(() => {
     if (!map) return;
     const trips = mode === "trips";
+    // What is one's own stands alone. The network is only a hint below it.
+    const quiet = trips || mode === "data";
     map.setPaintProperty("corridor-fill", "fill-opacity", trips ? 0.1 : 0);
     map.setPaintProperty("corridor-line", "line-opacity", trips ? 0.55 : 0);
-    map.setLayoutProperty("crossings", "visibility", trips ? "none" : "visible");
+    map.setLayoutProperty("crossings", "visibility", quiet ? "none" : "visible");
     lab.silos.forEach((s, i) => {
       const color = s.code === hostile ? "#fb7185" : s.color;
       const near: ExpressionSpecification = ["any", ["==", ["get", "from"], node ?? -1], ["==", ["get", "to"], node ?? -1]];
       const picked = mode === "flows" && node !== null;
       map.setPaintProperty(`edges-${i}`, "line-color", color);
       map.setPaintProperty(`glow-${i}`, "line-color", color);
-      map.setPaintProperty(`edges-${i}`, "line-opacity", trips ? 0.12 : picked ? ["case", near, 1, 0.22] : 0.75);
-      map.setPaintProperty(`glow-${i}`, "line-opacity", trips ? 0 : picked ? ["case", near, 0.5, 0.06] : 0.28);
+      map.setPaintProperty(`edges-${i}`, "line-opacity", quiet ? 0.12 : picked ? ["case", near, 1, 0.22] : 0.75);
+      map.setPaintProperty(`glow-${i}`, "line-opacity", quiet ? 0 : picked ? ["case", near, 0.5, 0.06] : 0.28);
       map.setPaintProperty(`nodes-${i}`, "circle-color", color);
       map.setPaintProperty(`halo-${i}`, "circle-color", color);
-      for (const id of [`nodes-${i}`, `halo-${i}`, `chosen-${i}`]) map.setLayoutProperty(id, "visibility", trips ? "none" : "visible");
+      for (const id of [`nodes-${i}`, `halo-${i}`, `chosen-${i}`]) map.setLayoutProperty(id, "visibility", quiet ? "none" : "visible");
       map.setFilter(`chosen-${i}`, ["==", ["get", "index"], mode === "flows" ? (node ?? -1) : -1]);
     });
   }, [map, lab, mode, node, hostile]);
@@ -141,7 +144,7 @@ function CityMap({ lab, mode, node, onNode, trip, proof, spill, visit, hostile, 
     if (!air) return;
     const calm = window.matchMedia(CALM).matches;
     if (mode === "trips") { air.setProps({ layers: [hexagonLayer(trip, lab.corridor, { side, verdict }, calm)] }); return; }
-    if (mode === "flows") return;
+    if (mode === "flows" || mode === "data") return;
     const enemy = hostile === null ? null : lab.silos.findIndex((s) => s.code === hostile);
     let packets: Packet[] = [];
     let rings: { at: [number, number, number]; from: number; color: typeof VIOLET; meters: number }[] = [];
@@ -181,8 +184,24 @@ function CityMap({ lab, mode, node, onNode, trip, proof, spill, visit, hostile, 
   useEffect(() => {
     if (!air || mode !== "flows") return;
     air.setProps({ layers: spill && pillars && node !== null ? columnLayers(lab, spill, pillars, node, { calm: window.matchMedia(CALM).matches, close }) : [],
-      getTooltip: ({ object }) => (spill && object && "peak" in object ? { text: captionOf(spill, object as Pillar), style: { background: "#0f1520", color: "#eef1f8", border: "1px solid rgb(255 255 255 / 0.12)", borderRadius: "10px", padding: "8px 12px", fontSize: "14px" } } : null) });
+      getTooltip: ({ object }) => (spill && object && "peak" in object ? { text: captionOf(spill, object as Pillar), style: TIP } : null) });
   }, [air, lab, mode, node, spill, pillars, close]);
+  useEffect(() => {
+    if (!air || mode !== "data") return;
+    air.setProps({ layers: dense ? [densityLayer(dense, lab.code === "ZRH" ? 2400 : 3200, window.matchMedia(CALM).matches)] : [], getTooltip: ({ object }) => (dense && object && (object as Heap).value ? { text: captionOfHeap(object as Heap, dense.unit), style: TIP } : null) });
+  }, [air, lab, mode, dense]);
+  // The camera goes to where most of an import lies, once for each set of hexagons.
+  const spots = dense?.cells;
+  const weights = dense?.total;
+  useEffect(() => {
+    if (!map || mode !== "data" || !spots?.length || !weights) return;
+    const all = weights.reduce((a, b) => a + b, 0);
+    const bounds = new maplibregl.LngLatBounds();
+    let sum = 0;
+    // They come with the fullest first.
+    for (let i = 0; i < spots.length && (sum < 0.42 * all || i < 3); i++) { sum += weights[i]!; for (const p of cellToBoundary(spots[i]!, true)) bounds.extend(p as [number, number]); }
+    map.fitBounds(bounds, { padding: 10, maxZoom: 12.4, pitch: window.matchMedia(WIDE).matches ? 60 : 50, bearing: -12, duration: window.matchMedia(CALM).matches ? 0 : 1400 });
+  }, [map, mode, spots, weights]);
   useEffect(() => {
     if (!air) return;
     // The columns hide the dots below them, so they can be pressed as well.
@@ -192,14 +211,16 @@ function CityMap({ lab, mode, node, onNode, trip, proof, spill, visit, hostile, 
   const fly = (to: { center: LngLat; zoom: number; pitch: number; bearing: number }) => map?.flyTo({ ...to, center: to.center as [number, number], duration: window.matchMedia(CALM).matches ? 0 : 1800, essential: true });
   const home = () => { const wide = window.matchMedia(WIDE).matches; fly({ center: lab.center, zoom: lab.zoom - (wide ? 0 : 1), pitch: wide ? 58 : 50, bearing: 0 }); setClose(false); };
   const near = (index: number) => { fly({ center: lab.silos.flatMap((s) => s.nodes)[index]!.at, zoom: 15.6, pitch: 64, bearing: -24 }); setClose(true); };
+  const loaded = useRef(false);
+  useEffect(() => { loaded.current = !!spots?.length; }, [spots]);
   // Each view has a camera of its own. Green proofs fit the trip, which happens above.
   useEffect(() => {
-    if (!map || mode === "trips") return;
+    if (!map || mode === "trips" || (mode === "data" && loaded.current)) return;
     const wide = window.matchMedia(WIDE).matches;
     const still = window.matchMedia(CALM).matches;
     const seen = visit && mode === "flows" ? lab.silos.flatMap((s) => s.nodes)[visit.node]! : null;
     map.flyTo({ center: (seen?.at ?? lab.center) as [number, number], zoom: seen ? (wide ? 12.7 : 11.8) : lab.zoom - (wide ? 0 : 1), pitch: wide ? (mode === "flows" ? 62 : 56) : 50, bearing: seen ? -18 : 0, duration: still ? 0 : 1600, essential: true });
-    setClose(false); // eslint-disable-line react-hooks/set-state-in-effect -- the camera has just left the close-up
+    setClose(false);
   }, [map, lab, mode, visit]);
   const tool = "grid size-10 place-items-center text-muted transition-colors hover:bg-white/8 hover:text-ink [&_svg]:size-4.5";
 

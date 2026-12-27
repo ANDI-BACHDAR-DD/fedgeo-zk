@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, FileUp } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
@@ -18,15 +18,18 @@ import type { Trouble } from "@/lib/spillover";
 import { timeOf } from "@/lib/spillover-types";
 import type { Entry } from "@/lib/zk/types";
 import { cn, formatNumber } from "@/lib/utils";
-import type { Mode, ProofScene, SpillScene, Visit } from "../map/types";
+import type { DenseScene, Mode, ProofScene, SpillScene, Visit } from "../map/types";
 import { AnimatedNumber } from "./animated-number";
 import { AuditorPanel } from "./auditor-panel";
+import { DataPanel } from "./data-panel";
+import { HourBar, momentOf } from "./hour-bar";
 import { LabPanel } from "./lab-panel";
 import { SPRING } from "./motion";
 import { resultOf, type Choice } from "./result";
 import { ResultsPanel } from "./results-panel";
 import { SpilloverPanel } from "./spillover-panel";
 import { TimeBar } from "./time-bar";
+import { carry, isCarried, useIntake } from "./use-intake";
 import { useProofs } from "./use-proofs";
 import { liveOf, useRuns } from "./use-runs";
 import { useSpillover } from "./use-spillover";
@@ -34,7 +37,7 @@ import { useTraining } from "./use-training";
 import { WalletPanel } from "./wallet-panel";
 
 const LabMap = dynamic(() => import("../map/lab-map"), { ssr: false });
-const MODES = [{ value: "lab", name: "Federated lab" }, { value: "flows", name: "Spillover" }, { value: "trips", name: "Green proofs" }] as const;
+const MODES: readonly { value: Mode; name: string }[] = [{ value: "lab", name: "Federated lab" }, { value: "flows", name: "Spillover" }, { value: "trips", name: "Green proofs" }];
 const PAGES = [{ value: "train", name: "Training" }, { value: "results", name: "Results" }] as const;
 const SIDES = [{ value: "wallet", name: "Wallet" }, { value: "auditor", name: "Auditor" }] as const;
 const EYES = [{ value: "wallet", name: "Commuter’s view" }, { value: "auditor", name: "Auditor’s view" }] as const;
@@ -42,7 +45,7 @@ const EYES = [{ value: "wallet", name: "Commuter’s view" }, { value: "auditor"
 export function LabView({ lab, trips, entries, runs: kept }: { lab: Lab; trips: Trip[]; entries: Entry[] | null; runs: SavedRun[] | null }) {
   const router = useRouter();
   const [moving, travel] = useTransition();
-  const [mode, setMode] = useState<Mode>("lab");
+  const [mode, setMode] = useState<Mode>(() => (isCarried(lab.code) ? "data" : "lab"));
   const [choice, setChoice] = useState<Choice>({ method: "FED_AVG", attacked: false, rounds: lab.reference.rounds, epsilon: lab.reference.epsilon });
   // The stored benchmarks used the first seeds.
   const [seed, setSeed] = useState(lab.reference.seeds + 1);
@@ -63,6 +66,20 @@ export function LabView({ lab, trips, entries, runs: kept }: { lab: Lab; trips: 
     if (week) for (let i = 0; i < week.nodes; i++) { const share = week.counts[step * week.nodes + i]! / Math.max(1, week.usual[step * week.nodes + i]!); if (share > 1.25) out.above++; else if (share < 0.75) out.below++; }
     return out;
   }, [week, step]);
+  const intake = useIntake(lab.code);
+  const own = useTraining();
+  const { density, hour, facts } = intake;
+  const dense = useMemo((): DenseScene | null => {
+    if (!density || !facts) return null;
+    const { cells, near, total, byHour } = density;
+    const unit = facts.kind === "COUNTS" ? "counted" : "devices";
+    if (hour === null) return { cells, near, total, values: total, most: Math.max(...total, 1), unit };
+    const values = cells.map(() => 0);
+    const now = byHour[hour]!;
+    now.cell.forEach((c, i) => { values[c] = now.value[i]!; });
+    return { cells, near, total, values, most: byHour.reduce((m, h) => h.value.reduce((a, b) => Math.max(a, b), m), 1), unit };
+  }, [density, facts, hour]);
+  const toData = (files?: readonly File[]) => { setMode("data"); setOpen(true); if (files?.length) { own.clear(); intake.open(files); } };
   const proofs = useProofs(lab.code, lab.corridor, entries);
   const result = resultOf(lab, choice, live);
   const trip = trips.find((t) => t.id === tripId)!;
@@ -88,22 +105,27 @@ export function LabView({ lab, trips, entries, runs: kept }: { lab: Lab; trips: 
   const go = (code: RegionCode) => travel(() => router.push(`/dashboard?region=${SLUGS[code]}`));
 
   return (
-    <main className="fixed inset-0 overflow-hidden">
+    <main className="fixed inset-0 overflow-hidden" onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }} onDrop={(e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); toData([...e.dataTransfer.files]); }}>
       <h1 className="sr-only">{lab.name}: federated mobility lab</h1>
-      <LabMap lab={lab} mode={mode} node={mode === "flows" ? node : null} onNode={toNode} trip={trip} proof={{ side, verdict: audit?.verdict?.ok ?? null }} spill={mode === "flows" ? scene : null} visit={visit} hostile={mode === "lab" && choice.attacked ? lab.silos[2]!.code : null} signals={signals} running={result.running} />
+      <LabMap lab={lab} mode={mode} node={mode === "flows" ? node : null} onNode={toNode} trip={trip} proof={{ side, verdict: audit?.verdict?.ok ?? null }} spill={mode === "flows" ? scene : null} visit={visit} dense={mode === "data" ? dense : null} hostile={mode === "lab" && choice.attacked ? lab.silos[2]!.code : null} signals={signals} running={result.running} />
 
       <header className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-center gap-2 lg:inset-x-4 lg:top-4 lg:flex-nowrap lg:gap-3">
         <div className="glass pointer-events-auto flex h-13 items-center gap-3 rounded-2xl pr-1.5 pl-3 max-lg:flex-1">
           <Logo short />
           <Segments label="City" value={lab.code} options={REGIONS.map((value) => ({ value, name: REGION_NAMES[value] }))} onChange={go} className={moving ? "opacity-60" : ""} />
-          <span className="ml-auto lg:hidden"><SignOut /></span>
+          <span className="ml-auto flex lg:hidden"><Button variant="ghost" size="icon" aria-label="Import data" aria-pressed={mode === "data"} className={mode === "data" ? "bg-white/14 text-ink" : ""} onClick={() => toData()}><FileUp aria-hidden /></Button><SignOut /></span>
         </div>
         <nav aria-label="Views" className="glass pointer-events-auto flex h-13 items-center rounded-2xl px-1.5 max-lg:w-full"><Segments label="View" value={mode} options={MODES} onChange={(m) => { setMode(m); setOpen(true); }} className="w-full bg-transparent" /></nav>
+        <button type="button" aria-pressed={mode === "data"} aria-label={facts ? "Your data" : "Import data"} onClick={() => toData()} className={cn("glass pointer-events-auto hidden h-13 items-center gap-2 rounded-2xl px-4 text-sm font-medium whitespace-nowrap transition-colors lg:flex max-[1160px]:px-4", mode === "data" ? "text-ink outline-2 -outline-offset-2 outline-global" : "hover:text-global")}><FileUp className="size-4.5 text-global" aria-hidden /><span className="max-[1160px]:hidden">{facts ? "Your data" : "Import data"}</span></button>
         <dl className="glass pointer-events-auto ml-auto hidden h-13 items-center gap-5 rounded-2xl pr-1.5 pl-5 lg:flex">
           {proving ? <>
             <div><dt className="text-xs text-muted">Proof size</dt><dd className="num leading-tight">{made ? `${formatNumber(made.bytes / 1000)} kB` : "–"}</dd></div>
             <div><dt className="text-xs text-muted">Made in</dt><dd className="num leading-tight">{made ? `${formatNumber(made.ms / 1000, 2)} s` : "–"}</dd></div>
             <div><dt className="text-xs text-muted">Checked in</dt><dd className="num leading-tight">{audit?.verdict ? `${formatNumber(audit.verdict.ms / 1000, 2)} s` : "–"}</dd></div>
+          </> : mode === "data" ? <>
+            <div><dt className="text-xs text-muted">Records</dt><dd className="num leading-tight">{facts ? formatNumber(facts.kept) : "–"}</dd></div>
+            <div><dt className="text-xs text-muted">Devices</dt><dd className="num leading-tight">{facts?.devices ? formatNumber(facts.devices) : "–"}</dd></div>
+            <div className="whitespace-nowrap max-[1160px]:hidden"><dt className="text-xs text-muted">Shown</dt><dd className="num leading-tight">{!density ? "–" : hour === null ? "Whole period" : momentOf(density.from + hour * 3600)}</dd></div>
           </> : mode === "flows" && week ? <>
             <div className="max-xl:hidden"><dt className="text-xs text-muted">Shown</dt><dd className="num leading-tight">{timeOf(step)}</dd></div>
             <div><dt className="text-xs whitespace-nowrap text-muted">25% above usual</dt><dd className="num leading-tight">{away.above} of {week.nodes}</dd></div>
@@ -117,10 +139,10 @@ export function LabView({ lab, trips, entries, runs: kept }: { lab: Lab; trips: 
         </dl>
       </header>
 
-      <section aria-label={MODES.find((m) => m.value === mode)!.name} className={cn("glass absolute inset-x-3 bottom-3 flex max-h-[50dvh] flex-col rounded-2xl lg:top-21 lg:right-auto lg:bottom-auto lg:left-4 lg:max-h-[calc(100dvh-6.5rem)]", proving ? "lg:w-80 xl:w-96" : "lg:w-96")}>
+      <section aria-label={MODES.find((m) => m.value === mode)?.name ?? "Import data"} className={cn("glass absolute inset-x-3 bottom-3 flex max-h-[50dvh] flex-col rounded-2xl lg:top-21 lg:right-auto lg:bottom-auto lg:left-4 lg:max-h-[calc(100dvh-6.5rem)]", proving ? "lg:w-80 xl:w-96" : "lg:w-96")}>
         <div className="flex items-center justify-between py-2 pr-2 pl-5">
           {proving && <Segments label="Panel" value={side} options={SIDES} onChange={(s) => { setSide(s); setOpen(true); }} className="-ml-3 lg:hidden" />}
-          <p className={cn("text-sm text-muted", proving && "max-lg:hidden")}>{lab.builtIn ? "The database did not answer. This is the built-in copy." : `${lab.name}, synthetic flows`}</p>
+          <p className={cn("text-sm text-muted", proving && "max-lg:hidden")}>{lab.builtIn ? "The database did not answer. This is the built-in copy." : mode === "data" ? `${lab.name}, read in this browser` : `${lab.name}, synthetic flows`}</p>
           <Button variant="ghost" size="icon" aria-expanded={open} aria-label={open ? "Fold the panel" : "Open the panel"} onClick={() => setOpen(!open)}>{open ? <ChevronDown className="lg:hidden" /> : <ChevronUp className="lg:hidden" />}{open ? <ChevronUp className="max-lg:hidden" /> : <ChevronDown className="max-lg:hidden" />}</Button>
         </div>
         <AnimatePresence initial={false}>
@@ -131,6 +153,7 @@ export function LabView({ lab, trips, entries, runs: kept }: { lab: Lab; trips: 
                 {mode === "lab" && page === "train" && <LabPanel lab={lab} choice={choice} result={result} live={live} onChange={change} onRun={train} onStop={stop} onSave={() => void keep()} saving={runs.busy === "save"} problem={runs.problem} />}
                 {mode === "lab" && page === "results" && <ResultsPanel lab={lab} choice={choice} result={result} runs={runs} shown={live?.saved ?? null} onOpen={reopen} onDelete={(id) => void drop(id)} />}
                 {mode === "flows" && <SpilloverPanel lab={lab} node={node} onNode={setNode} spill={spill} onTrouble={toTrouble} />}
+                {mode === "data" && <DataPanel region={lab.code} intake={intake} own={own} onCity={(code) => { carry(code, intake.files.current); go(code); }} />}
                 {proving && <div className={side === "wallet" ? "" : "max-lg:hidden"}><WalletPanel trips={trips} trip={trip} onTrip={choose} proofs={watched} onHandOver={() => setSide("auditor")} /></div>}
                 {proving && <div className={side === "auditor" ? "lg:hidden" : "hidden"}><AuditorPanel proofs={watched} city={lab.name} cells={lab.corridor.length} /></div>}
               </div>
@@ -139,6 +162,7 @@ export function LabView({ lab, trips, entries, runs: kept }: { lab: Lab; trips: 
         </AnimatePresence>
       </section>
       {mode === "flows" && week && <div className="glass absolute bottom-12 left-[29rem] hidden w-[min(34rem,calc(100vw-31rem))] rounded-full py-1.5 pr-3 pl-1.5 lg:block"><TimeBar spill={spill} /></div>}
+      {mode === "data" && hour !== null && <div className="glass absolute bottom-12 left-[29rem] hidden w-[min(34rem,calc(100vw-31rem))] rounded-full py-1.5 pr-5 pl-1.5 lg:block"><HourBar intake={intake} /></div>}
       {proving && <>
         <section aria-label="Auditor" className="glass quiet-scroll absolute top-21 right-4 hidden max-h-[calc(100dvh-8.25rem)] w-80 overflow-y-auto rounded-2xl p-5 lg:block xl:w-96"><AuditorPanel proofs={watched} city={lab.name} cells={lab.corridor.length} /></section>
         <div className="glass absolute bottom-8 left-1/2 hidden -translate-x-1/2 rounded-full p-1 lg:block"><Segments label="The map shows" value={side} options={EYES} onChange={setSide} className="bg-transparent p-0" /></div>

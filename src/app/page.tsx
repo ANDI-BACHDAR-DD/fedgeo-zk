@@ -16,6 +16,7 @@ const STEPS = [
   ["What is sent is blurred", "Every training moment is clipped and noise is added before anything leaves. The privacy budget comes from an accountant for sampled Gaussian noise, not from a slider with a number on it."],
   ["A liar is left out", "Multi-Krum keeps the updates that agree with each other. With f hostile clients it needs more than 2f + 2 in all, so each operator takes part as three districts. Three operators as three clients could not stand a single attacker."],
   ["Trouble can be followed", "When trains fail, bikes nearby are taken and streets fill. The city stands as columns that rise and fall through a week no model has seen, next to what was forecast 15, 30 and 60 minutes before."],
+  ["Your own data can take their place", "Phone positions, calls with their masts, or counts from a spreadsheet, opened in the browser and never uploaded. They stand on the map as hexagons, and with two weeks or more the operators can train on them."],
   ["A trip counts without its route", "A commuter proves at least five green kilometres in the corridor, and the auditor learns neither the hexagons nor the distance. Commitments hide the numbers, and a zero-knowledge proof shows that they add up. What it cannot show is that the trip took place: for that, someone has to sign the record."],
 ] as const;
 
